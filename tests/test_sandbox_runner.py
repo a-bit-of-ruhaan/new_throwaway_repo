@@ -98,6 +98,7 @@ def test_run_command_passes_all_hardening_kwargs_and_passes(tmp_path: Path) -> N
     assert kwargs["environment"]["TMPDIR"] == "/tmp"
     assert kwargs["environment"]["HOME"] == "/tmp"
     assert kwargs["environment"]["PYTHONDONTWRITEBYTECODE"] == "1"
+    assert kwargs["environment"]["PYTHONPYCACHEPREFIX"] == "/tmp/__pycache__"
     assert kwargs["environment"]["CUSTOM_VAR"] == "1"
     container.remove.assert_called_once_with(force=True)
 

@@ -24,6 +24,7 @@ _SAFE_DEFAULT_ENV: dict[str, str] = {
     "TMPDIR": "/tmp",
     "HOME": "/tmp",
     "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONPYCACHEPREFIX": "/tmp/__pycache__",
     "PYTEST_ADDOPTS": "-o cache_dir=/tmp/.pytest_cache",
     "RUFF_CACHE_DIR": "/tmp/.ruff_cache",
 }
