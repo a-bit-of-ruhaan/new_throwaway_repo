@@ -752,6 +752,7 @@ Repository variables should include:
 - `AUTO_MERGE_TIER_2`
 - `ALLOW_REPO_CREATION`
 - `MAX_REPOS_PER_DAY`
+- `PAUSED_REPOS`, optionally
 
 The current allowlist is:
 
@@ -838,8 +839,6 @@ tests/                  Unit, integration, and Docker test coverage
 docs/                   Operational and engineering documentation
 .github/workflows/      CI and maintenance automation
 ```
-
----
 
 ## Testing
 
