@@ -315,9 +315,6 @@ class GitHubClient:
                 "Cannot open PR without passing Docker sandbox verification results."
             )
 
-        if not self.budget_guard.can_open_pr():
-            raise BudgetExceededError("PR budget exceeded for this execution run.")
-
         repo = self._get_allowed_repo(repo_full_name)
         owner = repo_full_name.split("/", 1)[0]
         head_query = f"{owner}:{head_branch}"
@@ -336,18 +333,24 @@ class GitHubClient:
                     created=False,
                 )
 
+            if not self.budget_guard.reserve_pr(1):
+                raise BudgetExceededError("PR budget exceeded for this execution run.")
+
             is_draft = tier == AutonomyTier.TIER_3_HUMAN_APPROVAL
             footer = self._build_verification_footer(tier, task_category, sandbox_results)
             full_body = f"{body.rstrip()}\n\n{footer}" if body.strip() else footer
 
-            pr = repo.create_pull(
-                title=title,
-                body=full_body,
-                head=head_branch,
-                base=base_branch,
-                draft=is_draft,
-            )
-            self.budget_guard.record_pr(1)
+            try:
+                pr = repo.create_pull(
+                    title=title,
+                    body=full_body,
+                    head=head_branch,
+                    base=base_branch,
+                    draft=is_draft,
+                )
+            except Exception:
+                self.budget_guard.release_pr_reservation(1)
+                raise
             _LOGGER.info(
                 "github_pr_opened",
                 extra={

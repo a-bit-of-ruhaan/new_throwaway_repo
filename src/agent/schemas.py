@@ -17,6 +17,15 @@ class MaintenancePlan(BaseModel):
         "tests_hygiene",
         "dependency_update",
         "issue_to_code",
+        "bug_fix",
+        "reliability_improvement",
+        "performance_optimization",
+        "maintainability_refactor",
+        "security_patch",
+        "observability_improvement",
+        "configuration_cleanup",
+        "architecture_proposal",
+        "module_extraction",
     ]
     task_slug: str
     title: str = Field(max_length=72)
@@ -71,6 +80,8 @@ class AgentRunSummary(BaseModel):
         "pr_opened",
         "dry_run_passed",
         "no_action",
+        "deferred",
+        "awaiting_human_approval",
         "failed_verification",
         "blocked_secret",
         "budget_exceeded",

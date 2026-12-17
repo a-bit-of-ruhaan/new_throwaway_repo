@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      inspect_only:
+        description: "Inspect all repositories without generating or publishing changes"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: repo-maintainer-agent
@@ -61,19 +66,18 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Compute UTC date
-        id: date
-        run: echo "utc_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache daily agent state
-        uses: actions/cache@v4
-        with:
-          path: data/agent_state.db
-          key: agent-state-${{ steps.date.outputs.utc_date }}-${{ github.run_id }}
-          restore-keys: agent-state-${{ steps.date.outputs.utc_date }}-
-
       - name: Build Python sandbox image
         run: docker build -t repo-maintainer-python-sandbox:latest -f docker/Dockerfile.python-sandbox .
+
+      - name: Validate required configuration
+        env:
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HAS_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
+        run: |
+          test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY is not configured"; exit 1; }
+          test -n "$HAS_GITHUB_TOKEN" || { echo "::error::AGENT_GITHUB_TOKEN is not configured"; exit 1; }
+          test -n "$OPTED_IN_REPOS" || { echo "::error::OPTED_IN_REPOS is not configured"; exit 1; }
 
       - name: Run Autonomous Repo Maintainer
         env:
@@ -95,6 +99,7 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_SCAFFOLD_IDEAS: ${{ inputs.scaffold_ideas }}
           INPUT_PROPOSE_EXTRACTIONS: ${{ inputs.propose_extractions }}
+          INPUT_INSPECT_ONLY: ${{ inputs.inspect_only }}
         run: |
           args=()
           if [ -n "$INPUT_REPO" ]; then
@@ -111,5 +116,8 @@ jobs:
           fi
           if [ "$INPUT_PROPOSE_EXTRACTIONS" = "true" ]; then
             args+=(--propose-extractions)
+          fi
+          if [ "$INPUT_INSPECT_ONLY" = "true" ]; then
+            args+=(--inspect-only)
           fi
           python -m src.main "${args[@]}"

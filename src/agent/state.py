@@ -18,6 +18,7 @@ class AgentState(TypedDict, total=False):
         "issue_to_code",
     ]
     dry_run: bool
+    inspect_only: bool
     max_retries: int
     auto_merge_tier_2: bool
     tier2_max_diff_lines: int
@@ -44,3 +45,11 @@ class AgentState(TypedDict, total=False):
     status: str
     reason: str
     audit_log: Annotated[list[str], operator.add]
+    run_id: str
+    task_id: str
+    commit_sha: str
+    risk_tier: str
+    ci_status: str
+    budget_reservation: dict[str, Any]
+    started_at_utc: str
+    finished_at_utc: str

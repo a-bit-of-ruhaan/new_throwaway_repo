@@ -27,6 +27,14 @@ class TaskCategory(str, Enum):
     ISSUE_TO_CODE = "issue_to_code"
     REFACTOR = "refactor"
     SECURITY_PATCH = "security_patch"
+    BUG_FIX = "bug_fix"
+    RELIABILITY_IMPROVEMENT = "reliability_improvement"
+    PERFORMANCE_OPTIMIZATION = "performance_optimization"
+    MAINTAINABILITY_REFACTOR = "maintainability_refactor"
+    OBSERVABILITY_IMPROVEMENT = "observability_improvement"
+    CONFIGURATION_CLEANUP = "configuration_cleanup"
+    ARCHITECTURE_PROPOSAL = "architecture_proposal"
+    MODULE_EXTRACTION = "module_extraction"
 
 
 @dataclass(frozen=True)
