@@ -117,13 +117,17 @@ def test_github_workflows_exist_and_parse_cleanly() -> None:
     assert cron_on["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     assert cron_doc["concurrency"]["group"] == "repo-maintainer-agent"
     assert cron_doc["concurrency"]["cancel-in-progress"] is False
-    assert cron_doc["permissions"] == {"contents": "read"}
+    assert cron_doc["permissions"] == {
+        "contents": "write",
+        "pull-requests": "write",
+        "issues": "write",
+    }
 
     maintain_job = cron_doc["jobs"]["maintain"]
     run_step = maintain_job["steps"][-1]
     env = run_step["env"]
     assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
-    assert env["GITHUB_TOKEN"] == "${{ secrets.AGENT_GITHUB_TOKEN }}"
+    assert env["GITHUB_TOKEN"] == "${{ github.token }}"
     assert env["DISCORD_WEBHOOK_URL"] == "${{ secrets.DISCORD_WEBHOOK_URL }}"
     assert env["OPTED_IN_REPOS"] == "${{ vars.OPTED_IN_REPOS }}"
 
