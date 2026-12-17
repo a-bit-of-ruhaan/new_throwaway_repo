@@ -1,0 +1,312 @@
+================================================================================
+AUTONOMOUS GITHUB REPO MAINTAINER
+BEGINNER-FRIENDLY PROJECT GUIDE
+================================================================================
+
+1. WHAT THIS PROJECT DOES
+================================================================================
+
+This project is an AI-assisted software maintenance tool. It helps keep GitHub
+repositories healthy without replacing human review.
+
+When it is enabled, the project can:
+
+  - Inspect repositories listed in OPTED_IN_REPOS
+  - Read source code, tests, documentation, dependencies, and configuration
+  - Find small, useful improvements
+  - Create an isolated feature branch
+  - Generate focused code or documentation changes
+  - Run project checks inside Docker
+  - Scan changes for common secrets
+  - Open a normal Pull Request (PR) or a Draft PR
+  - Continue to the next repository if one repository fails
+
+The tool does not make random daily changes. If there is no worthwhile and safe
+improvement, it ends without creating a commit.
+
+
+2. HOW TO THINK ABOUT THE MAIN PARTS
+================================================================================
+
+Repository (repo)
+  The GitHub project being maintained.
+
+Opted-in repository
+  A repository explicitly listed in the OPTED_IN_REPOS setting. The maintainer
+  will not touch repositories outside this list.
+
+Main branch
+  The normal base branch of a repository, usually main or master.
+
+Feature branch
+  A separate branch for one task. Automated branches use:
+  ai/<task-name>-YYYY-MM-DD
+
+Pull Request
+  A request to merge a feature branch into the base branch. A person should
+  review the change before merging.
+
+Draft PR
+  A Pull Request for major or sensitive work that should not be merged casually.
+
+Dry run
+  A safe practice run. It can inspect, plan, edit locally, and test locally,
+  but it does not push or open a PR.
+
+Docker sandbox
+  A temporary, isolated container used to run tests without Internet access.
+
+
+3. CURRENT SAFETY SETTING
+================================================================================
+
+The project is designed to be safe and controlled:
+
+  - main and master are protected
+  - Work is placed only on ai/... branches
+  - Docker verification must pass
+  - Detected secrets block publication
+  - Tier 2 auto-merge is disabled
+  - Repository creation is disabled
+  - Major changes are prepared as Draft PRs
+  - A PR needs a human review and merge
+
+The configured GitHub repository is:
+  a-bit-of-ruhaan/new_throwaway_repo
+
+The upgrade is prepared in Draft Pull Request #2. It becomes the active
+automation configuration only after that PR is merged.
+
+
+4. DAILY AUTOMATION
+================================================================================
+
+The GitHub Actions workflow is named "Autonomous Repo Maintainer".
+
+  Schedule: every day at 03:00 UTC
+  Manual mode: workflow_dispatch
+  Target: every repository in OPTED_IN_REPOS
+  Repository limit: separate from the PR and token limits
+
+For each repository, the workflow:
+
+  1. Checks that the repository is allowlisted
+  2. Gets repository metadata and recent commits
+  3. Reads open issues and pull-request context
+  4. Creates a bounded repository snapshot
+  5. Finds possible improvements
+  6. Prioritizes one safe, focused task
+  7. Creates a feature branch
+  8. Applies controlled file edits
+  9. Runs available tests and checks in Docker
+ 10. Scans changed files for secrets
+ 11. Opens or updates a Pull Request
+ 12. Records the result and continues with the next repository
+
+If a repository fails, the maintainer reports that failure and continues where
+possible. PR, token, and time budgets do not stop the required inspection; they
+only defer implementation or publication.
+
+
+5. WHAT THE MAINTAINER CAN IMPROVE
+================================================================================
+
+Small improvements:
+  - README and documentation fixes
+  - Missing or weak tests
+  - Safe formatting changes
+  - Minor error handling improvements
+  - Simple configuration cleanup
+
+Medium improvements:
+  - Focused bug fixes
+  - Reliability fixes
+  - Test coverage improvements
+  - Bounded performance improvements
+  - Dependency updates supported by evidence
+
+Major improvements:
+  - Multi-file refactors
+  - Architecture proposals
+  - Security changes
+  - Broad dependency migrations
+  - Public API or data-model changes
+  - CI, Docker, or workflow changes
+
+Major work must receive human review. The tool should prepare a Draft PR and
+clearly explain the change rather than merge it automatically.
+
+
+6. EASY-TO-UNDERSTAND WORKFLOW
+================================================================================
+
+Look:
+  Inspect the repository, project files, commits, issues, and dependencies.
+
+Think:
+  Choose whether there is an improvement worth making.
+
+Change:
+  Create a feature branch and apply a small, controlled patch.
+
+Check:
+  Run tests and verification in Docker.
+
+Protect:
+  Scan for secrets and confirm the final diff is within policy.
+
+Publish:
+  Open a PR only after all required gates pass.
+
+Report:
+  Write a Markdown or JSON summary and optionally notify Discord.
+
+
+7. HOW THE SAFETY TIERS WORK
+================================================================================
+
+Tier 2 - Restricted
+  A very small documentation or formatting change can qualify. It will
+  auto-merge only if explicitly enabled and every required condition passes.
+  It is disabled by default.
+
+Tier 1 - Normal review
+  Larger documentation, test, or approved small fixes open as normal PRs.
+  A person merges them.
+
+Tier 3 - Human approval
+  Major, sensitive, dependency, security, issue-to-code, workflow, Docker,
+  data, API, or public-interface changes open as Draft PRs.
+
+The final actual diff decides the tier. The model cannot downgrade the tier.
+
+
+8. IMPORTANT DIRECTORIES
+================================================================================
+
+  src/config.py
+    Central Pydantic settings.
+
+  src/guards/
+    Branch protection, secret scanning, push gates, budgets, and repository locks.
+
+  src/sandbox/
+    Docker sandbox detection and hardened command execution.
+
+  src/github_tools/
+    Git operations, GitHub API calls, PR handling, and repository policy.
+
+  src/agent/
+    Repository inspection and the LangGraph maintenance workflow.
+
+  src/scaffolder/
+    Approved project ideas and module-extraction proposals.
+
+  src/notifications/
+    Discord notifications and run reports.
+
+  tests/
+    Unit and integration tests.
+
+  docs/
+    Architecture, security, operations, configuration, and troubleshooting guides.
+
+  .github/workflows/
+    GitHub Actions CI and daily scheduling workflows.
+
+
+9. QUICK LOCAL COMMANDS
+================================================================================
+
+Use the installed project environment:
+
+  py -3.15 -m src.main --check
+  py -3.15 -m src.main --status
+  py -3.15 -m src.main --audit
+
+Run a safe practice on one repository:
+
+  py -3.15 -m src.main --repo owner/repo --task auto --dry-run --no-notify
+
+Inspect every opted-in repository without creating or publishing changes:
+
+  py -3.15 -m src.main --all --task auto --dry-run --inspect-only
+
+Run maintenance on every opted-in repository:
+
+  py -3.15 -m src.main --all --task auto --dry-run
+
+Write a machine-readable report:
+
+  py -3.15 -m src.main --all --task auto --dry-run --report daily-report.json
+
+Run the offline test suite:
+
+  py -3.15 -m pytest -q -m "not docker"
+
+
+10. PRODUCTION SETTINGS
+================================================================================
+
+Required for the maintainer workflow:
+
+  GEMINI_API_KEY
+  OPTED_IN_REPOS
+
+GitHub Actions supplies GITHUB_TOKEN automatically. AGENT_GITHUB_TOKEN is no
+longer required for the maintainer workflow.
+
+Useful repository variables:
+
+  GEMINI_MODEL
+  MAX_PRS_PER_DAY
+  MAX_TOKENS_PER_DAY
+  AUTO_MERGE_TIER_2
+  ALLOW_REPO_CREATION
+  MAX_REPOS_PER_DAY
+  PAUSED_REPOS
+
+The default production posture is:
+
+  Dry runs: manual choice
+  Live PR publication: available after merge
+  Tier 2 auto-merge: false
+  Repository creation: false
+  Discord notifications: optional
+
+
+11. HOW TO PAUSE OR STOP IT
+================================================================================
+
+Pause selected repositories:
+  Add owner/repo values to the PAUSED_REPOS setting.
+
+Stop all scheduled runs:
+  Disable "Autonomous Repo Maintainer" in the GitHub Actions workflow settings.
+
+Stop automatic PR publication:
+  Run with --dry-run or set the workflow_dispatch dry_run input to true.
+
+Temporary pause:
+  Set the workflow's scheduled trigger off or add repositories to PAUSED_REPOS.
+
+
+12. CURRENT VERIFICATION STATUS
+================================================================================
+
+Verified locally:
+  - 108 offline tests pass
+  - The project compiles
+  - Branch, secret, budget, and PR policy tests pass
+
+Not available locally:
+  - Live Docker daemon tests
+  - Live Gemini API behavior
+  - Live major-change execution
+
+GitHub CI:
+  - Upgrade PR #2 currently passes CI
+  - The upgrade workflow must be merged before its new schedule and inputs run
+
+This project is safe for review and controlled deployment, but it is not a
+claim that every external API or live Docker integration has been tested.
