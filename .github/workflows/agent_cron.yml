@@ -47,7 +47,9 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
+  issues: write
 
 jobs:
   maintain:
@@ -72,17 +74,15 @@ jobs:
       - name: Validate required configuration
         env:
           HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
-          HAS_GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
         run: |
           test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY is not configured"; exit 1; }
-          test -n "$HAS_GITHUB_TOKEN" || { echo "::error::AGENT_GITHUB_TOKEN is not configured"; exit 1; }
           test -n "$OPTED_IN_REPOS" || { echo "::error::OPTED_IN_REPOS is not configured"; exit 1; }
 
       - name: Run Autonomous Repo Maintainer
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
