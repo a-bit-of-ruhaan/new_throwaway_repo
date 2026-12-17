@@ -1,0 +1,383 @@
+"""CLI entry point for Autonomous GitHub Repo Maintainer."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from src.agent import AgentDependencies, AgentRunSummary, GeminiLLMClient, run_repo_maintenance
+from src.config import Settings, get_settings
+from src.github_tools import GitHubClient, GitWorkspaceManager
+from src.guards.budget import BudgetGuard
+from src.logging_config import configure_logging, get_logger
+from src.notifications import (
+    DiscordNotifier,
+    render_markdown_summary,
+    write_step_summary,
+)
+from src.sandbox import DockerSandboxRunner
+from src.scaffolder import (
+    IdeaSpec,
+    parse_ideas_from_issues,
+    parse_ideas_markdown,
+    propose_module_extraction,
+    scaffold_idea_repo,
+)
+
+_LOGGER = get_logger("cli.main")
+
+_FAILURE_EXIT_STATUSES: frozenset[str] = frozenset({"error", "blocked_secret"})
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Construct the CLI argument parser supporting Phases 1–6."""
+    parser = argparse.ArgumentParser(
+        prog="python -m src.main",
+        description="Autonomous GitHub Repo Maintainer CLI",
+    )
+    target_group = parser.add_mutually_exclusive_group()
+    target_group.add_argument(
+        "--check",
+        action="store_true",
+        help="Validate configuration, budgets, and Docker daemon health without running the agent.",
+    )
+    target_group.add_argument(
+        "--test-notify",
+        action="store_true",
+        help="Send a test Discord webhook notification to verify configuration.",
+    )
+    target_group.add_argument(
+        "--repo",
+        type=str,
+        help="Run maintenance on one opted-in repository (OWNER/REPO).",
+    )
+    target_group.add_argument(
+        "--all",
+        action="store_true",
+        help="Run maintenance sequentially across all configured opted-in repositories.",
+    )
+    parser.add_argument(
+        "--task",
+        choices=("auto", "docs_sync", "tests_hygiene", "dependency_update", "issue_to_code"),
+        default="auto",
+        help="Task category preference (default: auto).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run inspect -> plan -> code -> sandbox -> secret_scan without pushing or opening PRs.",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="Suppress Discord notifications for this invocation.",
+    )
+    parser.add_argument(
+        "--summary-file",
+        type=Path,
+        default=None,
+        help="Write Markdown run summary to PATH (in addition to $GITHUB_STEP_SUMMARY).",
+    )
+    parser.add_argument(
+        "--scaffold-ideas",
+        action="store_true",
+        help="Inspect configured IDEAS_REPO and scaffold approved ideas.",
+    )
+    parser.add_argument(
+        "--propose-extractions",
+        action="store_true",
+        help="Scan target repositories for reusable modules and open extraction proposal issues.",
+    )
+    return parser
+
+
+def _build_notifier(settings: Settings) -> DiscordNotifier:
+    return DiscordNotifier(
+        webhook_url=settings.discord_webhook_url,
+        timeout_seconds=settings.notification_timeout_seconds,
+        notify_on_no_action=settings.notify_on_no_action,
+    )
+
+
+def _run_health_check(settings: Settings) -> int:
+    budget = BudgetGuard(
+        max_prs=settings.max_prs_per_run,
+        max_tokens=settings.max_tokens_per_run,
+        max_repos=settings.max_repos_per_day,
+        db_path=settings.state_db_path,
+    )
+    runner = DockerSandboxRunner()
+    docker_ok = runner.health_check()
+
+    _LOGGER.info(
+        "health_check_completed",
+        extra={
+            "app_env": settings.app_env,
+            "repos_count": len(settings.repo_list),
+            "max_prs": budget.max_prs,
+            "max_tokens": budget.max_tokens,
+            "max_repos": budget.max_repos,
+            "docker_healthy": docker_ok,
+        },
+    )
+    sys.stdout.write(
+        f"Config OK | env={settings.app_env} | repos={len(settings.repo_list)} "
+        f"| max_prs={budget.max_prs} | max_tokens={budget.max_tokens} | docker_healthy={docker_ok}\n"
+    )
+    return 0
+
+
+def _run_test_notify(settings: Settings) -> int:
+    if not settings.discord_webhook_url:
+        _LOGGER.error("test_notify_missing_webhook")
+        sys.stderr.write("DISCORD_WEBHOOK_URL is not configured.\n")
+        return 1
+
+    notifier = _build_notifier(settings)
+    ok = notifier.send_test_message()
+    if ok:
+        _LOGGER.info("test_notify_succeeded")
+        sys.stdout.write("Discord test notification sent successfully.\n")
+        return 0
+
+    _LOGGER.error("test_notify_failed")
+    sys.stderr.write("Failed to deliver Discord test notification.\n")
+    return 1
+
+
+def _build_dependencies(settings: Settings) -> AgentDependencies:
+    if settings.github_token is None or not settings.github_token.get_secret_value():
+        raise ValueError("GITHUB_TOKEN is required to run repository maintenance.")
+    if settings.gemini_api_key is None or not settings.gemini_api_key.get_secret_value():
+        raise ValueError("GEMINI_API_KEY is required to run repository maintenance.")
+
+    github_token = settings.github_token.get_secret_value()
+    gemini_key = settings.gemini_api_key.get_secret_value()
+
+    budget_guard = BudgetGuard(
+        max_prs=settings.max_prs_per_run,
+        max_tokens=settings.max_tokens_per_run,
+        max_repos=settings.max_repos_per_day,
+        db_path=settings.state_db_path,
+    )
+    sandbox_runner = DockerSandboxRunner()
+    git_ops = GitWorkspaceManager(
+        workspace_dir=settings.workspace_dir,
+        github_token=github_token,
+        allowed_repos=settings.repo_list,
+        author_name=settings.git_author_name,
+        author_email=settings.git_author_email,
+    )
+    github_client = GitHubClient(
+        github_token=github_token,
+        allowed_repos=settings.repo_list,
+        budget_guard=budget_guard,
+        ideas_repo=settings.ideas_repo,
+    )
+    llm_client = GeminiLLMClient(
+        api_key=gemini_key,
+        model=settings.gemini_model,
+        budget_guard=budget_guard,
+    )
+    return AgentDependencies(
+        settings=settings,
+        budget_guard=budget_guard,
+        sandbox_runner=sandbox_runner,
+        git_ops=git_ops,
+        github_client=github_client,
+        llm_client=llm_client,
+    )
+
+
+def _format_summary_line(summary: AgentRunSummary) -> str:
+    return (
+        f"repo={summary.repo_full_name} status={summary.status} "
+        f"branch={summary.branch_name or '-'} pr={summary.pr_url or '-'} "
+        f"attempts={summary.attempts} tokens={summary.tokens_spent} "
+        f"reason={summary.reason}"
+    )
+
+
+def _run_scaffold_ideas(
+    deps: AgentDependencies,
+    settings: Settings,
+    notifier: DiscordNotifier,
+    *,
+    dry_run: bool,
+    no_notify: bool,
+) -> int:
+    if not settings.ideas_repo:
+        _LOGGER.error("ideas_repo_not_configured")
+        sys.stderr.write("IDEAS_REPO must be configured to use --scaffold-ideas.\n")
+        return 1
+
+    issues = deps.github_client.list_ai_ready_issues(
+        settings.ideas_repo,
+        label=settings.ideas_approved_label,
+    )
+    ideas: list[IdeaSpec] = parse_ideas_from_issues(
+        issues,
+        approved_label=settings.ideas_approved_label,
+    )
+    ideas_md = deps.github_client.get_file_content(settings.ideas_repo, "ideas.md")
+    if ideas_md:
+        ideas.extend(parse_ideas_markdown(ideas_md))
+
+    seen_names: set[str] = set()
+    unique_ideas: list[IdeaSpec] = []
+    for idea in ideas:
+        if idea.repo_name not in seen_names:
+            seen_names.add(idea.repo_name)
+            unique_ideas.append(idea)
+
+    exit_code = 0
+    for idea in unique_ideas:
+        res = scaffold_idea_repo(
+            idea,
+            deps=deps,
+            ideas_repo=settings.ideas_repo,
+            dry_run=dry_run,
+        )
+        sys.stdout.write(
+            f"scaffold={res.idea_repo_name} status={res.status} "
+            f"url={res.repo_url or '-'} reason={res.reason}\n"
+        )
+        if not no_notify:
+            notifier.notify_scaffold_result(res)
+        if res.status == "blocked_secret":
+            exit_code = 1
+    return exit_code
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entry point returning process exit code."""
+    parser = build_arg_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    try:
+        settings = get_settings()
+        configure_logging(settings.log_level)
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"Fatal configuration error: {exc}\n")
+        return 1
+
+    if args.check:
+        return _run_health_check(settings)
+
+    if args.test_notify:
+        return _run_test_notify(settings)
+
+    repos: list[str] = []
+    if args.repo:
+        repos = [args.repo]
+    elif args.all:
+        repos = settings.repo_list
+        if not repos:
+            _LOGGER.error("no_repos_configured")
+            sys.stderr.write("No opted-in repositories configured in OPTED_IN_REPOS.\n")
+            return 1
+    elif args.propose_extractions and not args.scaffold_ideas:
+        repos = settings.repo_list
+        if not repos:
+            _LOGGER.error("no_repos_configured")
+            sys.stderr.write("No opted-in repositories configured for extraction proposals.\n")
+            return 1
+    elif not args.scaffold_ideas:
+        parser.print_help()
+        return 1
+
+    try:
+        deps = _build_dependencies(settings)
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.error("dependency_init_failed", extra={"error": str(exc)})
+        sys.stderr.write(f"Configuration error: {exc}\n")
+        return 1
+
+    summaries: list[AgentRunSummary] = []
+    notifier = _build_notifier(settings)
+    exit_code = 0
+
+    try:
+        for repo_name in repos:
+            summary = run_repo_maintenance(
+                deps=deps,
+                repo_full_name=repo_name,
+                requested_task=args.task,
+                dry_run=bool(args.dry_run),
+            )
+            summaries.append(summary)
+            _LOGGER.info(
+                "repo_maintenance_finished",
+                extra={
+                    "repo": summary.repo_full_name,
+                    "status": summary.status,
+                    "branch": summary.branch_name,
+                    "pr_number": summary.pr_number,
+                    "attempts": summary.attempts,
+                    "tokens_spent": summary.tokens_spent,
+                },
+            )
+            sys.stdout.write(_format_summary_line(summary) + "\n")
+
+            if not args.no_notify:
+                notifier.notify_run(summary)
+
+            if args.propose_extractions:
+                repo_path = deps.git_ops.clone_or_refresh(repo_name)
+                prop_res = propose_module_extraction(
+                    repo_full_name=repo_name,
+                    repo_path=repo_path,
+                    deps=deps,
+                    dry_run=bool(args.dry_run),
+                )
+                sys.stdout.write(
+                    f"extraction={prop_res.repo_full_name} status={prop_res.status} "
+                    f"folder={prop_res.folder_path or '-'} issue={prop_res.issue_url or '-'}\n"
+                )
+                if not args.no_notify:
+                    notifier.notify_extraction_proposal(prop_res)
+
+        if not args.no_notify and args.all and len(summaries) > 1:
+            notifier.notify_batch_digest(
+                summaries=summaries,
+                prs_used=deps.budget_guard.prs_opened,
+                max_prs=deps.budget_guard.max_prs,
+                tokens_used=deps.budget_guard.tokens_spent,
+                max_tokens=deps.budget_guard.max_tokens,
+            )
+
+        if summaries:
+            markdown = render_markdown_summary(
+                summaries=summaries,
+                prs_used=deps.budget_guard.prs_opened,
+                max_prs=deps.budget_guard.max_prs,
+                tokens_used=deps.budget_guard.tokens_spent,
+                max_tokens=deps.budget_guard.max_tokens,
+                dry_run=bool(args.dry_run),
+            )
+            write_step_summary(markdown)
+            if args.summary_file is not None:
+                write_step_summary(markdown, summary_path=args.summary_file)
+
+        if args.scaffold_ideas:
+            scaffold_rc = _run_scaffold_ideas(
+                deps=deps,
+                settings=settings,
+                notifier=notifier,
+                dry_run=bool(args.dry_run),
+                no_notify=bool(args.no_notify),
+            )
+            if scaffold_rc != 0:
+                exit_code = scaffold_rc
+    finally:
+        deps.github_client.close()
+
+    if any(item.status in _FAILURE_EXIT_STATUSES for item in summaries):
+        return 1
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

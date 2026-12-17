@@ -1,0 +1,115 @@
+name: Autonomous Repo Maintainer
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Optional OWNER/REPO to target (leave blank for --all)"
+        required: false
+        default: ""
+        type: string
+      task:
+        description: "Maintenance task category"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - docs_sync
+          - tests_hygiene
+          - dependency_update
+          - issue_to_code
+      dry_run:
+        description: "Run verification without pushing or opening PRs"
+        required: false
+        default: true
+        type: boolean
+      scaffold_ideas:
+        description: "Inspect IDEAS_REPO and scaffold approved ideas"
+        required: false
+        default: false
+        type: boolean
+      propose_extractions:
+        description: "Scan opted-in repos for reusable module extraction proposals"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: repo-maintainer-agent
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  maintain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Compute UTC date
+        id: date
+        run: echo "utc_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache daily agent state
+        uses: actions/cache@v4
+        with:
+          path: data/agent_state.db
+          key: agent-state-${{ steps.date.outputs.utc_date }}-${{ github.run_id }}
+          restore-keys: agent-state-${{ steps.date.outputs.utc_date }}-
+
+      - name: Build Python sandbox image
+        run: docker build -t repo-maintainer-python-sandbox:latest -f docker/Dockerfile.python-sandbox .
+
+      - name: Run Autonomous Repo Maintainer
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SANDBOX_PYTHON_IMAGE: repo-maintainer-python-sandbox:latest
+          MAX_PRS_PER_DAY: ${{ vars.MAX_PRS_PER_DAY || '3' }}
+          MAX_TOKENS_PER_DAY: ${{ vars.MAX_TOKENS_PER_DAY || '150000' }}
+          AUTO_MERGE_TIER_2: ${{ vars.AUTO_MERGE_TIER_2 || 'false' }}
+          IDEAS_REPO: ${{ vars.IDEAS_REPO }}
+          ALLOW_REPO_CREATION: ${{ vars.ALLOW_REPO_CREATION || 'false' }}
+          MAX_REPOS_PER_DAY: ${{ vars.MAX_REPOS_PER_DAY || '1' }}
+          STATE_DB_PATH: data/agent_state.db
+          INPUT_REPO: ${{ inputs.repo }}
+          INPUT_TASK: ${{ inputs.task || 'auto' }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SCAFFOLD_IDEAS: ${{ inputs.scaffold_ideas }}
+          INPUT_PROPOSE_EXTRACTIONS: ${{ inputs.propose_extractions }}
+        run: |
+          args=()
+          if [ -n "$INPUT_REPO" ]; then
+            args+=(--repo "$INPUT_REPO")
+          else
+            args+=(--all)
+          fi
+          args+=(--task "$INPUT_TASK")
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          if [ "$INPUT_SCAFFOLD_IDEAS" = "true" ]; then
+            args+=(--scaffold-ideas)
+          fi
+          if [ "$INPUT_PROPOSE_EXTRACTIONS" = "true" ]; then
+            args+=(--propose-extractions)
+          fi
+          python -m src.main "${args[@]}"
