@@ -7,7 +7,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTEST_ADDOPTS="-o cache_dir=/tmp/.pytest_cache" \
     RUFF_CACHE_DIR=/tmp/.ruff_cache
 
-RUN pip install --no-cache-dir pytest ruff mypy \
+COPY requirements.txt /tmp/requirements.txt
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r /tmp/requirements.txt pytest ruff mypy \
+    && rm -f /tmp/requirements.txt \
     && mkdir -p /workspace \
     && chown 65534:65534 /workspace
 

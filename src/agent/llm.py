@@ -43,6 +43,8 @@ class GeminiLLMClient:
         self._llm: ChatGoogleGenerativeAI = ChatGoogleGenerativeAI(
             model=model,
             google_api_key=api_key,
+            timeout=60,
+            max_retries=2,
         )
 
     @staticmethod

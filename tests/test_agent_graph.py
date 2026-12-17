@@ -501,11 +501,29 @@ def test_gemini_llm_client_omits_temperature_and_tracks_tokens(
 
     assert "temperature" not in captured_init
     assert captured_init["model"] == "gemini-4-hydrogen"
+    assert captured_init["timeout"] == 60
+    assert captured_init["max_retries"] == 2
 
     parsed, tokens = client.invoke_structured("sys", "usr", MaintenancePlan, estimated_tokens=100)
     assert parsed.should_act is False
     assert tokens == 321
     assert budget.tokens_spent == 321
+
+
+def test_code_changeset_clamps_long_commit_subject_and_rejects_multiline() -> None:
+    """Long single-line commit subjects clamp to 72 chars; multiline/empty subjects fail."""
+    long_subject = "feat: " + ("x" * 90)
+    changeset = CodeChangeSet(
+        commit_message=long_subject,
+        edits=[FileEdit(path="README.md", action="update", content="# ok\n")],
+    )
+    assert len(changeset.commit_message) == 72
+
+    with pytest.raises(ValueError):
+        CodeChangeSet(
+            commit_message="line 1\nline 2",
+            edits=[FileEdit(path="README.md", action="update", content="# ok\n")],
+        )
 
 
 def test_cli_check_runs_cleanly(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

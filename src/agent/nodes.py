@@ -77,7 +77,9 @@ def _build_coder_prompts(
 ) -> tuple[str, str]:
     system_prompt = (
         "You are a senior software engineer generating minimal, deterministic file edits. "
-        "Return a valid CodeChangeSet with action 'create' or 'update' only. "
+        "Return a valid CodeChangeSet with action 'create' or 'update' only, and keep "
+        "commit_message as a single-line subject of at most 72 characters. "
+        "For action 'update', provide the complete updated file content (never partial snippets). "
         "Never include secrets, tokens, or edits to .github/workflows/ or .git/."
     )
     feedback_section = (
