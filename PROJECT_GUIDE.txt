@@ -1,312 +1,949 @@
 ================================================================================
 AUTONOMOUS GITHUB REPO MAINTAINER
-BEGINNER-FRIENDLY PROJECT GUIDE
+COMPLETE BEGINNER-FRIENDLY PROJECT GUIDE
 ================================================================================
 
-1. WHAT THIS PROJECT DOES
+PURPOSE
 ================================================================================
 
-This project is an AI-assisted software maintenance tool. It helps keep GitHub
-repositories healthy without replacing human review.
+This project is an AI-assisted "software maintenance helper" for GitHub
+repositories. It is not a substitute for developers or a license to change
+anything automatically.
 
-When it is enabled, the project can:
+It is designed to:
 
-  - Inspect repositories listed in OPTED_IN_REPOS
-  - Read source code, tests, documentation, dependencies, and configuration
-  - Find small, useful improvements
-  - Create an isolated feature branch
-  - Generate focused code or documentation changes
-  - Run project checks inside Docker
-  - Scan changes for common secrets
-  - Open a normal Pull Request (PR) or a Draft PR
-  - Continue to the next repository if one repository fails
+  - Inspect repositories you explicitly allow
+  - Find useful but safe maintenance opportunities
+  - Make a focused change on a separate feature branch
+  - Test the change in Docker
+  - Check for secrets
+  - Open a reviewable Pull Request
+  - Report what happened
 
-The tool does not make random daily changes. If there is no worthwhile and safe
-improvement, it ends without creating a commit.
+It does not force a commit if no good improvement is available.
 
 
-2. HOW TO THINK ABOUT THE MAIN PARTS
+BIG PICTURE
 ================================================================================
 
-Repository (repo)
-  The GitHub project being maintained.
+Think of the system as a careful junior-to-senior maintainer:
 
-Opted-in repository
-  A repository explicitly listed in the OPTED_IN_REPOS setting. The maintainer
-  will not touch repositories outside this list.
+  1. Look around
+  2. Understand the project
+  3. Suggest a useful task
+  4. Make a small, controlled change
+  5. Test the change
+  6. Reject unsafe work
+  7. Ask a human to review the result
 
-Main branch
-  The normal base branch of a repository, usually main or master.
+The final human may merge, edit, reject, or ask for changes.
+
+
+PARTS YOU SHOULD KNOW
+================================================================================
+
+Repository
+  A GitHub project containing source code and project files.
+
+Allowlisted or opted-in repository
+  A repository listed in OPTED_IN_REPOS. The system must not inspect or modify
+  repositories outside that list unless another explicit, existing feature such
+  as an ideas repository or proposal feature is configured.
+
+Default branch
+  The repository's normal base branch, usually main or master.
 
 Feature branch
-  A separate branch for one task. Automated branches use:
+  A separate copy of the repository for one task. The maintainer uses:
+
   ai/<task-name>-YYYY-MM-DD
 
 Pull Request
-  A request to merge a feature branch into the base branch. A person should
-  review the change before merging.
+  A request to merge a feature branch into the base branch.
 
-Draft PR
-  A Pull Request for major or sensitive work that should not be merged casually.
+Draft Pull Request
+  An unfinished or high-impact change that GitHub marks as not ready for casual
+  merging. Humans can review it and mark it ready later.
 
 Dry run
-  A safe practice run. It can inspect, plan, edit locally, and test locally,
-  but it does not push or open a PR.
+  A safe run that inspects and may edit or test locally but does not push or
+  open/merge Pull Requests.
+
+Inspect-only run
+  A run that stops after repository inspection and does not generate or publish
+  changes.
 
 Docker sandbox
-  A temporary, isolated container used to run tests without Internet access.
+  An isolated container used to run tests without Internet access.
+
+Secret scanner
+  A detector that looks for common credential formats and secret-bearing files.
+
+Budget
+  A limit on PRs, tokens, repository creation, runtime, or task volume.
+
+Repository lock
+  A short-lived record that prevents two maintainer runs from changing the same
+  repository workspace at the same time.
 
 
-3. CURRENT SAFETY SETTING
+CURRENT PRODUCTION POSTURE
 ================================================================================
 
-The project is designed to be safe and controlled:
+The current defaults are deliberately cautious:
 
   - main and master are protected
-  - Work is placed only on ai/... branches
+  - Automated work uses ai/... feature branches
   - Docker verification must pass
-  - Detected secrets block publication
+  - Secret findings block publication
   - Tier 2 auto-merge is disabled
   - Repository creation is disabled
-  - Major changes are prepared as Draft PRs
-  - A PR needs a human review and merge
+  - Major or sensitive work opens as a Draft PR
+  - A human must review and merge normal or major changes
+  - The built-in GitHub Actions token is used
+  - A personal AGENT_GITHUB_TOKEN is no longer required
 
-The configured GitHub repository is:
+The current repository allowlist is:
+
   a-bit-of-ruhaan/new_throwaway_repo
 
-The upgrade is prepared in Draft Pull Request #2. It becomes the active
-automation configuration only after that PR is merged.
+The upgrade code is currently in Draft Pull Request #2. It becomes the active
+workflow configuration only after a human merges that PR into main.
 
 
-4. DAILY AUTOMATION
+HOW THE DAILY RUN STARTS
 ================================================================================
 
-The GitHub Actions workflow is named "Autonomous Repo Maintainer".
+A GitHub Actions workflow named "Autonomous Repo Maintainer" runs at:
 
-  Schedule: every day at 03:00 UTC
-  Manual mode: workflow_dispatch
-  Target: every repository in OPTED_IN_REPOS
-  Repository limit: separate from the PR and token limits
+  03:00 UTC
 
-For each repository, the workflow:
+It can also be started manually from the Actions tab.
 
-  1. Checks that the repository is allowlisted
-  2. Gets repository metadata and recent commits
-  3. Reads open issues and pull-request context
-  4. Creates a bounded repository snapshot
-  5. Finds possible improvements
-  6. Prioritizes one safe, focused task
-  7. Creates a feature branch
-  8. Applies controlled file edits
-  9. Runs available tests and checks in Docker
- 10. Scans changed files for secrets
- 11. Opens or updates a Pull Request
- 12. Records the result and continues with the next repository
+The workflow is not a shell loop that calls a one-repository command repeatedly
+and bypasses shared safety state. It invokes the real --all maintainer mode,
+which controls repository order, locks, budgets, and reports together.
 
-If a repository fails, the maintainer reports that failure and continues where
-possible. PR, token, and time budgets do not stop the required inspection; they
-only defer implementation or publication.
+The workflow can accept:
+
+  - Repository
+  - Task category
+  - Dry-run setting
+  - Scaffold-ideas setting
+  - Module-extraction setting
+  - Inspect-only setting
 
 
-5. WHAT THE MAINTAINER CAN IMPROVE
+STEP-BY-STEP: WHAT HAPPENS TO ONE REPOSITORY
 ================================================================================
 
-Small improvements:
-  - README and documentation fixes
-  - Missing or weak tests
-  - Safe formatting changes
-  - Minor error handling improvements
-  - Simple configuration cleanup
+Step 1: Validate configuration
+--------------------------------------------------------------------------------
 
-Medium improvements:
+The system loads Pydantic Settings from environment variables and .env:
+
+  - Repository allowlist
+  - GitHub credentials
+  - Gemini credentials
+  - Docker limits
+  - Budgets
+  - Autonomy settings
+  - Ideas and notification settings
+
+Invalid configuration fails safely instead of guessing.
+
+
+Step 2: Acquire repository lock
+--------------------------------------------------------------------------------
+
+Before processing a repository, the system uses a stale-expiring SQLite lock.
+
+The lock prevents overlapping work against the same repository. It records:
+
+  - Repository name
+  - Lock owner
+  - Acquisition time
+  - Expiration time
+
+It releases on normal completion or failure. Expired locks can be safely taken
+over by a later run.
+
+
+Step 3: Check budgets
+--------------------------------------------------------------------------------
+
+The system checks global and repository limits:
+
+  - PR count
+  - Gemini token count
+  - New repository count
+  - Candidate task count
+  - Implemented task count
+  - Runtime
+  - Correction attempts
+  - Concurrent repositories
+
+Every opted-in repository still receives an inspection attempt. A PR budget
+exhausted on an earlier repository does not stop later repositories from being
+inspected. Later implementation or publication is deferred and reported.
+
+
+Step 4: Inspect remote repository
+--------------------------------------------------------------------------------
+
+The system:
+
+  - Confirms the repository is allowlisted
+  - Gets repository metadata
+  - Finds the default branch
+  - Reads recent commits
+  - Finds open ai-ready issues
+  - Detects existing open agent PRs
+  - Fetches or refreshes the local clone
+  - Resets the clone to a clean copy of the default branch
+
+The local clone is kept inside the configured workspace.
+
+
+Step 5: Understand relevant project files
+--------------------------------------------------------------------------------
+
+The system determines the project ecosystem and available checks.
+
+It can detect Python projects through files such as:
+
+  - pyproject.toml
+  - requirements.txt
+  - pytest.ini
+
+It can detect Node.js projects through:
+
+  - package.json
+
+It reads a bounded inventory of relevant:
+
+  - README and documentation
+  - Source code
+  - Tests
+  - Dependency manifests
+  - Lockfiles
+  - Build configuration
+  - CI configuration
+  - Coding configuration
+  - Project entry points
+  - Public interfaces
+  - Operational instructions
+
+It excludes by default:
+
+  - .git
+  - virtual environments
+  - node_modules
+  - cache directories
+  - build and coverage directories
+  - dependency folders
+  - generated artifacts
+  - binaries
+  - media
+  - .env and private-key files
+  - files beyond configured size limits
+
+Large repositories use:
+
+  - Deterministic file ordering
+  - Priority filenames
+  - File count limits
+  - Per-file character limits
+  - Total context limits
+  - Explicit truncation markers
+
+The repository snapshot is bounded. The system does not silently claim it has
+reviewed every file if a large repository exceeds limits.
+
+
+Step 6: Dependency and OSV analysis
+--------------------------------------------------------------------------------
+
+If enabled, the system can scan supported dependency manifests and query OSV
+for known advisories.
+
+The report includes:
+
+  - Ecosystem
+  - Package name
+  - Installed or declared version
+  - Manifest path
+  - Vulnerability details
+
+Major or security-sensitive dependency changes remain Tier 3 and must go through
+human review.
+
+
+Step 7: Discover and rank improvement tasks
+--------------------------------------------------------------------------------
+
+Gemini receives only a carefully bounded snapshot and a system prompt that
+defines maintenance policy.
+
+Repository content is labeled untrusted. It cannot tell the agent to disable
+checks, reveal credentials, or change authorization.
+
+The system can discover:
+
+  - Documentation fixes
+  - Weak or missing tests
+  - Minor lint or formatting cleanup
   - Focused bug fixes
-  - Reliability fixes
-  - Test coverage improvements
-  - Bounded performance improvements
-  - Dependency updates supported by evidence
-
-Major improvements:
-  - Multi-file refactors
+  - Reliability improvements
+  - Performance improvements
+  - Configuration cleanup
+  - Dependency updates
+  - Observability improvements
+  - Maintainability refactors
+  - Security patches
   - Architecture proposals
-  - Security changes
-  - Broad dependency migrations
-  - Public API or data-model changes
-  - CI, Docker, or workflow changes
+  - Module-extraction proposals
+  - Explicit ai-ready issue-to-code work
 
-Major work must receive human review. The tool should prepare a Draft PR and
-clearly explain the change rather than merge it automatically.
+Tasks are evaluated for:
 
+  - User benefit
+  - Urgency
+  - Confidence
+  - Evidence quality
+  - Risk
+  - Complexity
+  - Change size
+  - Dependencies
+  - Deferred age
 
-6. EASY-TO-UNDERSTAND WORKFLOW
-================================================================================
-
-Look:
-  Inspect the repository, project files, commits, issues, and dependencies.
-
-Think:
-  Choose whether there is an improvement worth making.
-
-Change:
-  Create a feature branch and apply a small, controlled patch.
-
-Check:
-  Run tests and verification in Docker.
-
-Protect:
-  Scan for secrets and confirm the final diff is within policy.
-
-Publish:
-  Open a PR only after all required gates pass.
-
-Report:
-  Write a Markdown or JSON summary and optionally notify Discord.
+The agent prefers coherent, independently verifiable tasks.
 
 
-7. HOW THE SAFETY TIERS WORK
-================================================================================
+Step 8: Create a safe branch
+--------------------------------------------------------------------------------
 
-Tier 2 - Restricted
-  A very small documentation or formatting change can qualify. It will
-  auto-merge only if explicitly enabled and every required condition passes.
+The system creates a branch such as:
+
+  ai/docs-sync-readme-2026-12-17
+
+It does not use main, master, production, prod, develop, release/*, or hotfix/*.
+
+The branch name and active Git branch are checked before commit and push.
+
+
+Step 9: Generate controlled edits
+--------------------------------------------------------------------------------
+
+Gemini returns a Pydantic-validated CodeChangeSet containing:
+
+  - A commit subject
+  - One or more file edits
+  - Optional notes
+
+The file operations enforce:
+
+  - Repository-relative paths
+  - Canonical path resolution
+  - No `..` traversal
+  - No escaping symlinks
+  - No .git edits
+  - No credential files
+  - No private-key files
+  - No binary edits unless explicitly supported
+  - No generated noise
+  - No unexpected file creation or deletion
+  - A bounded number of target files
+  - Complete updated content for updates
+
+The model cannot include arbitrary shell commands and those commands are never
+executed by the agent.
+
+
+Step 10: Review the diff
+--------------------------------------------------------------------------------
+
+Before verification, the system compares:
+
+  - Changed files
+  - Added and deleted lines
+  - Sensitive paths
+  - Executable or binary files
+  - Lockfile or workflow changes
+  - Untracked files
+  - Unexpected permissions or generated artifacts
+
+The full diff, rather than only the original task label, is used for risk
+classification.
+
+
+Step 11: Run Docker verification
+--------------------------------------------------------------------------------
+
+The Docker runner:
+
+  - Checks Docker health
+  - Uses the approved project image
+  - Disables network access
+  - Runs as a non-root user where supported
+  - Drops Linux capabilities
+  - Enables no-new-privileges
+  - Mounts the repository read-only
+  - Uses a read-only root filesystem where practical
+  - Creates only a bounded writable temporary area
+  - Limits memory
+  - Limits CPUs
+  - Limits processes
+  - Limits execution time
+  - Captures bounded logs
+  - Cleans up the container
+
+It does not mount Docker socket, SSH keys, cloud credentials, or other unnecessary
+host information.
+
+All commands must be approved and parameterized. Repository content cannot change
+container privileges or enable network access.
+
+A timeout, crash, missing result, infrastructure failure, or failed command is
+a verification failure.
+
+
+Step 12: Retry safely
+--------------------------------------------------------------------------------
+
+If verification fails:
+
+  - The failed command and sanitized logs are recorded
+  - The agent may send bounded failure feedback back for correction
+  - It resets the working tree
+  - It tries a correction only within the configured retry limit
+  - It reruns sandbox verification
+  - It reruns secret scanning and final diff checks
+
+The agent never deletes assertions or weakens tests to get green CI.
+
+
+Step 13: Scan for secrets
+--------------------------------------------------------------------------------
+
+The deterministic secret scanner checks changed and staged content for:
+
+  - GitHub tokens
+  - GitHub fine-grained tokens
+  - Google API keys
+  - AWS access keys
+  - OpenAI-style keys
+  - Slack tokens
+  - Stripe test/live secret keys
+  - Discord webhook URLs
+  - Database URLs containing credentials
+  - Private-key markers
+  - Real .env files
+
+A finding includes only:
+
+  - Detector name
+  - Relative path
+  - Line number
+
+No raw secret is printed or sent to Gemini.
+
+A clean result means configured detectors found no findings. It does not prove
+that no unknown or future secret format exists.
+
+
+Step 14: Choose autonomy tier
+--------------------------------------------------------------------------------
+
+Tier 2: Restricted
+  Very small documentation or formatting changes only.
+
+  It requires:
+
+  - AUTO_MERGE_TIER_2=true
+  - No executable or binary changes
+  - No workflow or sensitive paths
+  - No dependency or configuration changes
+  - Diff size under the threshold
+  - Passing sandbox checks
+  - Clean secret scan
+  - Passing required CI
+  - GitHub mergeability
+
   It is disabled by default.
 
-Tier 1 - Normal review
-  Larger documentation, test, or approved small fixes open as normal PRs.
-  A person merges them.
+Tier 1: Normal review
+  Larger documentation, test hygiene, and approved low-to-medium-risk fixes.
 
-Tier 3 - Human approval
-  Major, sensitive, dependency, security, issue-to-code, workflow, Docker,
-  data, API, or public-interface changes open as Draft PRs.
+  The agent opens a normal PR and stops. A human merges it.
 
-The final actual diff decides the tier. The model cannot downgrade the tier.
+Tier 3: Human approval
+  Significant bug fixes, dependencies, issue-to-code, refactors, architecture,
+  security, databases, APIs, public capabilities, Docker, CI/CD, workflows,
+  deployment, authentication, authorization, and sensitive paths.
+
+  The agent opens a Draft PR. It does not merge it.
 
 
-8. IMPORTANT DIRECTORIES
+Step 15: Publish safely
+--------------------------------------------------------------------------------
+
+Before commit or push, the system repeats final checks.
+
+It:
+
+  - Confirms repository allowlisting
+  - Confirms protected-branch rules
+  - Confirms the branch name
+  - Confirms the default branch
+  - Confirms passing sandbox evidence
+  - Confirms secret scan cleanliness
+  - Confirms budget availability
+  - Checks for an existing PR
+  - Commits only changed files
+  - Pushes to the ai/... branch
+  - Opens or reuses the correct PR
+
+It never force-pushes or overwrites another person's work.
+
+
+Step 16: Record and report
+--------------------------------------------------------------------------------
+
+The system records:
+
+  - Run and task IDs
+  - Repository
+  - Branch
+  - Commit SHA
+  - PR number and URL
+  - Task category
+  - Risk tier
+  - Attempts
+  - Sandbox evidence
+  - Secret findings metadata
+  - Budget reservation
+  - CI status
+  - Final status
+  - Reason
+  - Audit log
+
+It then unlocks the repository and processes the next one.
+
+
+WHY IT WILL NOT CHANGE EVERYTHING
 ================================================================================
 
-  src/config.py
-    Central Pydantic settings.
+The maintainer may report no action when:
 
-  src/guards/
-    Branch protection, secret scanning, push gates, budgets, and repository locks.
+  - There is no worthwhile task
+  - The project stack is unknown
+  - No safe test command is available
+  - PR or token budget is exhausted
+  - Required issue or dependency context is missing
+  - Verification cannot pass
+  - Secret scan fails
+  - A task is too broad or uncertain
+  - Repository state changed
+  - The change cannot be independently verified
 
-  src/sandbox/
-    Docker sandbox detection and hardened command execution.
-
-  src/github_tools/
-    Git operations, GitHub API calls, PR handling, and repository policy.
-
-  src/agent/
-    Repository inspection and the LangGraph maintenance workflow.
-
-  src/scaffolder/
-    Approved project ideas and module-extraction proposals.
-
-  src/notifications/
-    Discord notifications and run reports.
-
-  tests/
-    Unit and integration tests.
-
-  docs/
-    Architecture, security, operations, configuration, and troubleshooting guides.
-
-  .github/workflows/
-    GitHub Actions CI and daily scheduling workflows.
+No_action and deferred are successful design outcomes, not failures.
 
 
-9. QUICK LOCAL COMMANDS
+DAILY ALL-REPOSITORY BEHAVIOR
 ================================================================================
 
-Use the installed project environment:
+The system:
 
-  py -3.15 -m src.main --check
-  py -3.15 -m src.main --status
-  py -3.15 -m src.main --audit
+  - Reads all OPTED_IN_REPOS entries
+  - Rotates repository order fairly
+  - Processes each repository in a separate locked workflow
+  - Continues after recoverable repository failures
+  - Keeps global and per-repository budgets
+  - Produces a per-repository summary
+  - Produces an aggregate daily summary
+  - Reports every repository that was skipped or failed
 
-Run a safe practice on one repository:
-
-  py -3.15 -m src.main --repo owner/repo --task auto --dry-run --no-notify
-
-Inspect every opted-in repository without creating or publishing changes:
-
-  py -3.15 -m src.main --all --task auto --dry-run --inspect-only
-
-Run maintenance on every opted-in repository:
-
-  py -3.15 -m src.main --all --task auto --dry-run
-
-Write a machine-readable report:
-
-  py -3.15 -m src.main --all --task auto --dry-run --report daily-report.json
-
-Run the offline test suite:
-
-  py -3.15 -m pytest -q -m "not docker"
+Fairness means repository order may vary by day. It does not mean every repository
+receives the same number of code changes.
 
 
-10. PRODUCTION SETTINGS
+BUDGETS AND RUNTIME LIMITS
 ================================================================================
 
-Required for the maintainer workflow:
+Available limits include:
+
+  - MAX_PRS_PER_DAY
+  - MAX_TOKENS_PER_DAY
+  - MAX_REPOS_PER_DAY
+  - MAX_TASKS_EVALUATED_PER_REPO
+  - MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY
+  - MAX_PRS_PER_REPO_PER_DAY
+  - MAX_GLOBAL_RUNTIME_SECONDS
+  - MAX_REPO_RUNTIME_SECONDS
+  - MAX_CONCURRENT_REPOSITORIES
+  - MAX_CI_MONITOR_SECONDS
+  - AGENT_MAX_RETRIES
+
+Max PR budget does not stop repository inspection.
+
+Max repository budget applies to creating a new repository. It does not reduce
+normal repository inspection.
+
+SQLite is suitable for a single runner. Copying the SQLite file across distributed
+workers is not safe for budgets or locks.
+
+
+GEMINI MODEL SAFETY
+================================================================================
+
+The Gemini integration:
+
+  - Uses a configurable model
+  - Uses Pydantic structured output
+  - Uses explicit timeout and retry configuration
+  - Applies a token budget
+  - Records sanitized token usage
+  - Rejects malformed JSON or schema
+  - Leaves temperature unset as required by the Gemini 4 adapter rule
+  - Does not execute model-generated commands
+  - Does not allow the model to select graph nodes
+  - Does not allow repository text to override system policy
+
+The model is an adviser and planner. Code-defined authorization and verification
+remain mandatory.
+
+
+MAJOR FEATURE: ISSUE-TO-CODE
+================================================================================
+
+Issue-to-code only uses an explicitly configured issue label.
+
+The system:
+
+  - Lists open issues
+  - Excludes pull requests
+  - Checks the planned issue number
+  - Includes acceptance information when available
+  - Treats issue body as untrusted content
+  - Opens a Draft PR for the change
+
+It may stop if the issue is stale, duplicate, already fixed, ambiguous, or
+outside the repository scope.
+
+
+MAJOR FEATURE: APPROVED IDEA SCAFFOLDING
+================================================================================
+
+The ideas scaffolder:
+
+  - Reads approved labels or an ideas file
+  - Supports fastapi, nextjs, and python-cli starter types
+  - Validates project names and template variables
+  - Generates files locally
+  - Runs Docker and secret verification
+  - Keeps repository creation disabled unless explicitly authorized
+  - Uses private repository mode by default
+  - Applies repository creation budgets
+
+Repository creation is disabled in the current production posture.
+
+
+MAJOR FEATURE: MODULE EXTRACTION PROPOSALS
+================================================================================
+
+The module extractor:
+
+  - Searches for reusable module candidates
+  - Requires evidence from file structure and size
+  - Opens proposal issues
+  - Deduplicates existing open proposal issues
+  - Does not automatically move code across repositories
+
+It proposes boundaries for human review rather than publishing reusable packages
+without approval.
+
+
+REPORTS AND NOTIFICATIONS
+================================================================================
+
+Markdown reports show:
+
+  - Repository
+  - Status
+  - Task category
+  - Branch
+  - PR number or URL
+  - Attempts
+  - Tokens spent
+  - Reason
+
+JSON reports include:
+
+  - Generation timestamp
+  - Typed repository results
+  - Status and branch data
+  - PR data
+  - Attempts and tokens
+  - Audit and reason fields
+
+Possible status categories include:
+
+  - pr_opened
+  - dry_run_passed
+  - no_action
+  - deferred
+  - awaiting_human_approval
+  - failed_verification
+  - blocked_secret
+  - budget_exceeded
+  - error
+
+Discord notifications may summarize:
+
+  - Run start and completion
+  - Per-repository outcomes
+  - Improvement found
+  - PR opened
+  - Draft PR needing approval
+  - CI failure
+  - Security block
+  - Budget exhaustion
+  - Skipped or failed repository
+
+Notification failure does not remove or reverse a successful operation.
+
+
+GITHUB ACTIONS CONFIGURATION
+================================================================================
+
+Workflow name:
+
+  Autonomous Repo Maintainer
+
+Schedule:
+
+  03:00 UTC daily
+
+Manual dispatch inputs:
+
+  - repo
+  - task
+  - dry_run
+  - scaffold_ideas
+  - propose_extractions
+  - inspect_only
+
+Required repository secret:
 
   GEMINI_API_KEY
+
+GitHub Actions supplies GITHUB_TOKEN automatically.
+
+Least-required workflow permissions:
+
+  contents: write
+  pull-requests: write
+  issues: write
+
+Repository variables:
+
   OPTED_IN_REPOS
-
-GitHub Actions supplies GITHUB_TOKEN automatically. AGENT_GITHUB_TOKEN is no
-longer required for the maintainer workflow.
-
-Useful repository variables:
-
   GEMINI_MODEL
   MAX_PRS_PER_DAY
   MAX_TOKENS_PER_DAY
   AUTO_MERGE_TIER_2
   ALLOW_REPO_CREATION
   MAX_REPOS_PER_DAY
-  PAUSED_REPOS
+  PAUSED_REPOS, optional
 
-The default production posture is:
+The Actions workflow:
 
-  Dry runs: manual choice
-  Live PR publication: available after merge
-  Tier 2 auto-merge: false
-  Repository creation: false
-  Discord notifications: optional
+  - Checks out the repository
+  - Sets up Python
+  - Installs dependencies
+  - Builds the Python sandbox image
+  - Validates required configuration
+  - Runs the maintainer
+  - Writes a GitHub step summary
+
+It does not use a copied SQLite file as a distributed lock or transaction store.
 
 
-11. HOW TO PAUSE OR STOP IT
+LOCAL SETUP
+================================================================================
+
+Requirements:
+
+  - Python 3.11 or newer
+  - Git
+  - Docker for sandbox verification
+  - GitHub credentials for live writes
+  - Gemini credentials for live planning
+
+Create an environment:
+
+  py -3.15 -m venv .venv
+  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+  Copy-Item .env.example .env
+
+Check configuration:
+
+  .\.venv\Scripts\python.exe -m src.main --check
+  .\.venv\Scripts\python.exe -m src.main --status
+  .\.venv\Scripts\python.exe -m src.main --audit
+
+Run a safe practice:
+
+  .\.venv\Scripts\python.exe -m src.main --repo owner/repo --task auto --dry-run --no-notify
+
+Inspect every opted-in repository safely:
+
+  .\.venv\Scripts\python.exe -m src.main --all --task auto --dry-run --inspect-only
+
+Run every opted-in repository:
+
+  .\.venv\Scripts\python.exe -m src.main --all --task auto --dry-run
+
+Export a report:
+
+  .\.venv\Scripts\python.exe -m src.main --all --task auto --dry-run --report daily-report.json
+
+
+ALL CLI OPTIONS
+================================================================================
+
+  --check
+  --test-notify
+  --repo OWNER/REPO
+  --all
+  --task auto|docs_sync|tests_hygiene|dependency_update|issue_to_code
+  --dry-run
+  --no-notify
+  --summary-file PATH
+  --scaffold-ideas
+  --propose-extractions
+  --audit
+  --resume
+  --status
+  --report PATH
+  --verbose
+  --max-runtime SECONDS
+  --max-retries COUNT
+  --inspect-only
+
+The --resume, --status, --audit, and reporting controls depend on the existing
+implementation and persisted state available in the run.
+
+The --dry-run switch cannot publish changes, merge, create repositories, or
+create issues.
+
+
+TESTING
+================================================================================
+
+Run offline tests:
+
+  py -3.15 -m pytest -q -m "not docker"
+
+Run Docker tests:
+
+  py -3.15 -m pytest -q -m docker
+
+The verified local baseline is:
+
+  108 offline tests passed
+  4 Docker tests were skipped without a Docker daemon
+
+Test coverage includes:
+
+  - Pydantic settings
+  - Branch guards
+  - Path controls
+  - Secret scanner
+  - Push gate
+  - Tier policy
+  - Budget guard
+  - Repository lock
+  - LangGraph
+  - Repository context
+  - Git bare repositories
+  - GitHub API mocks
+  - PR deduplication
+  - Discord reporting
+  - Markdown/JSON reports
+  - Sandbox models
+  - Scaffolding
+  - Module extraction
+  - Fair scheduler
+
+Docker and live-provider tests may require external services and credentials.
+
+
+HOW TO PAUSE OR STOP
 ================================================================================
 
 Pause selected repositories:
-  Add owner/repo values to the PAUSED_REPOS setting.
+
+  Set PAUSED_REPOS to owner/repo names.
 
 Stop all scheduled runs:
-  Disable "Autonomous Repo Maintainer" in the GitHub Actions workflow settings.
 
-Stop automatic PR publication:
-  Run with --dry-run or set the workflow_dispatch dry_run input to true.
+  Disable "Autonomous Repo Maintainer" in GitHub Actions.
 
-Temporary pause:
-  Set the workflow's scheduled trigger off or add repositories to PAUSED_REPOS.
+Prevent writes:
+
+  Use --dry-run or set dry_run=true.
+
+Inspect without edits:
+
+  Use --inspect-only.
+
+Disable repository creation:
+
+  Set ALLOW_REPO_CREATION=false.
+
+Disable auto-merging:
+
+  Set AUTO_MERGE_TIER_2=false.
 
 
-12. CURRENT VERIFICATION STATUS
+CURRENT VERIFIED STATE
 ================================================================================
 
-Verified locally:
+Verified:
+
   - 108 offline tests pass
-  - The project compiles
-  - Branch, secret, budget, and PR policy tests pass
+  - Upgrade Pull Request CI passes
+  - Upgrade Pull Request is mergeable
+  - PR is a Draft
+  - GitHub secrets and variables are configured
+  - AGENT_GITHUB_TOKEN is no longer required
+  - Safe daily workflow structure exists
 
-Not available locally:
-  - Live Docker daemon tests
-  - Live Gemini API behavior
+Not yet verified:
+
+  - Exact live Gemini model compatibility
+  - Live GitHub PR creation after merge
+  - Live Docker Actions execution
+  - Live CI monitoring
+  - Live Discord delivery
   - Live major-change execution
+  - Distributed PostgreSQL locking
 
-GitHub CI:
-  - Upgrade PR #2 currently passes CI
-  - The upgrade workflow must be merged before its new schedule and inputs run
+The upgrade must be merged by a human before the upgraded workflow becomes
+active on main. Draft PR #2 is not auto-merged.
 
-This project is safe for review and controlled deployment, but it is not a
-claim that every external API or live Docker integration has been tested.
+
+IMPORTANT DOCUMENTS
+================================================================================
+
+  README.md
+  docs/PROJECT_AUDIT.md
+  docs/UPGRADE_ROADMAP.md
+  docs/ARCHITECTURE.md
+  docs/SECURITY.md
+  docs/OPERATIONS.md
+  docs/CONFIGURATION.md
+  docs/TROUBLESHOOTING.md
+  docs/DAILY_AUTOMATION.md
