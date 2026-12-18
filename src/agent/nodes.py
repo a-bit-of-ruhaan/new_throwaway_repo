@@ -129,7 +129,7 @@ def create_agent_nodes(
             issues = deps.github_client.list_ai_ready_issues(
                 repo_full_name,
                 label=deps.settings.ai_ready_label,
-            )
+            )[: max(1, deps.settings.max_tasks_evaluated_per_repo)]
             repo_path = deps.git_ops.clone_or_refresh(
                 repo_full_name,
                 base_branch=metadata.default_branch,
@@ -548,6 +548,7 @@ def create_agent_nodes(
                     pr_number=pr_result.number,
                     tier=tier,
                     auto_merge_enabled=True,
+                    max_ci_monitor_seconds=deps.settings.max_ci_monitor_seconds,
                 )
         except BudgetExceededError as exc:
             return {

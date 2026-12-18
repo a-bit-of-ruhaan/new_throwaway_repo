@@ -9,11 +9,13 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import date
 from importlib.metadata import PackageNotFoundError, version as pkg_version
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from src.agent.orchestrator import DailySchedulerLoop, ProductionBatchOrchestrator
@@ -165,7 +167,7 @@ def create_app(
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=ALLOWED_CORS_ORIGINS,
+        allow_origins=initial_settings.cors_allowed_origins,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
         allow_headers=["Content-Type", "X-Control-Token"],
@@ -183,8 +185,16 @@ def create_app(
             return JSONResponse(
                 status_code=500,
                 content={"detail": f"Internal error ({type(exc).__name__}): {safe_err}"},
-                headers={"Cache-Control": "no-store"},
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer",
+                },
             )
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         if request.url.path.startswith("/api"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -739,6 +749,26 @@ def create_app(
             raise HTTPException(status_code=400, detail=detail)
         _LOGGER.info("github_workflow_dispatched", extra={"target_repo": target_repo, "ref": req.ref})
         return TriggerWorkflowResponse(ok=True, target_repo=target_repo, detail=detail)
+
+    dist_dir = (cp_store.root_dir / "frontend" / "dist").resolve()
+    index_html = dist_dir / "index.html"
+    if index_html.is_file():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+        @app.get("/", include_in_schema=False)
+        def serve_spa_root() -> FileResponse:
+            return FileResponse(str(index_html))
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        def serve_spa_fallback(full_path: str) -> FileResponse:
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="API endpoint not found.")
+            candidate = (dist_dir / full_path).resolve()
+            if candidate.is_file() and candidate.is_relative_to(dist_dir):
+                return FileResponse(str(candidate))
+            return FileResponse(str(index_html))
 
     return app
 

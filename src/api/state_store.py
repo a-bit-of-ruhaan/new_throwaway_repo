@@ -31,8 +31,8 @@ DEFAULT_P0_ITEMS: tuple[dict[str, Any], ...] = (
     {
         "id": "p0-1",
         "title": "Resolve protected-branch bootstrap exception",
-        "detail": "Remove or redesign new-repo helper pushing directly to main; enforce one branch-policy contract.",
-        "done": False,
+        "detail": "New-repo scaffolder uses auto_init=True and pushes ONLY to ai/scaffold-* branch with a Draft PR (never main).",
+        "done": True,
     },
     {
         "id": "p0-2",

@@ -108,6 +108,9 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     state_db_path: Path | None = None
     control_plane_token: SecretStr | None = None
+    cors_allowed_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173"]
+    )
     scheduler_enabled: bool = False
     scheduler_utc_hour: int = Field(default=3, ge=0, le=23)
     scheduler_utc_minute: int = Field(default=17, ge=0, le=59)
@@ -167,7 +170,7 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("paused_repos", mode="before")
+    @field_validator("paused_repos", "cors_allowed_origins", mode="before")
     @classmethod
     def _validate_paused_repos(cls, value: object) -> list[str]:
         if value is None:

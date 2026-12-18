@@ -199,33 +199,27 @@ def test_declared_only_flags_and_unimplemented_cli_honesty(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """WIRED vs DECLARED_ONLY settings and CLI flags must be surfaced accurately."""
+    """All settings and CLI flags are wired and surfaced accurately."""
     monkeypatch.delenv("CONTROL_PLANE_TOKEN", raising=False)
     client = _make_test_client(tmp_path, env_content="OPTED_IN_REPOS=acme/demo\n")
 
     cfg = client.get("/api/config").json()
     wiring_map = {f["key"]: f["wiring_status"] for f in cfg["fields"]}
 
-    expected_declared_only = {
-        "MAX_TASKS_EVALUATED_PER_REPO",
-        "MAX_CONCURRENT_REPOSITORIES",
-        "MAX_CI_MONITOR_SECONDS",
-    }
-    for key in expected_declared_only:
-        assert wiring_map[key] == "DECLARED_ONLY"
-
-    expected_newly_wired = {
+    for key in (
         "MAX_PRS_PER_DAY",
         "MAX_TOKENS_PER_DAY",
         "MAX_GLOBAL_RUNTIME_SECONDS",
         "MAX_REPO_RUNTIME_SECONDS",
         "MAX_PRS_PER_REPO_PER_DAY",
         "MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY",
+        "MAX_TASKS_EVALUATED_PER_REPO",
+        "MAX_CONCURRENT_REPOSITORIES",
+        "MAX_CI_MONITOR_SECONDS",
         "LOCK_TTL_SECONDS",
         "SCHEDULER_ENABLED",
         "DATABASE_URL",
-    }
-    for key in expected_newly_wired:
+    ):
         assert wiring_map[key] == "WIRED"
 
     audit = client.get("/api/audit").json()

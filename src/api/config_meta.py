@@ -53,7 +53,7 @@ CONFIG_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("MAX_REPOS_PER_DAY", "max_repos_per_day", "budgets", "number", "WIRED", "New-repo creation quota (1-5, not inspection cap)", 1),
     FieldSpec("MAX_GLOBAL_RUNTIME_SECONDS", "max_global_runtime_seconds", "budgets", "number", "WIRED", "Hard batch runtime deadline in seconds (overridable via --max-runtime)", 1800),
     FieldSpec("MAX_REPO_RUNTIME_SECONDS", "max_repo_runtime_seconds", "budgets", "number", "WIRED", "Per-repository execution deadline with Docker container reap on timeout", 600),
-    FieldSpec("MAX_TASKS_EVALUATED_PER_REPO", "max_tasks_evaluated_per_repo", "budgets", "number", "DECLARED_ONLY", "Declared in Settings; enforcement unverified", 10),
+    FieldSpec("MAX_TASKS_EVALUATED_PER_REPO", "max_tasks_evaluated_per_repo", "budgets", "number", "WIRED", "Per-repo daily evaluated task cap and issue inspection cap", 10),
     FieldSpec("MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY", "max_tasks_implemented_per_repo_per_day", "budgets", "number", "WIRED", "Per-repo daily implemented task quota enforced by StateStore", 3),
     FieldSpec("MAX_PRS_PER_REPO_PER_DAY", "max_prs_per_repo_per_day", "budgets", "number", "WIRED", "Per-repo daily PR quota enforced by StateStore", 2),
     FieldSpec("LOCK_TTL_SECONDS", "lock_ttl_seconds", "budgets", "number", "WIRED", "Distributed repo lock lease TTL in seconds (renewed via 60s heartbeats)", 900),
@@ -61,8 +61,8 @@ CONFIG_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("SCHEDULER_UTC_HOUR", "scheduler_utc_hour", "budgets", "number", "WIRED", "Daily UTC scheduler trigger hour (0-23)", 3),
     FieldSpec("SCHEDULER_UTC_MINUTE", "scheduler_utc_minute", "budgets", "number", "WIRED", "Daily UTC scheduler trigger minute (0-59)", 17),
     FieldSpec("SCHEDULED_DRY_RUN", "scheduled_dry_run", "budgets", "boolean", "WIRED", "Run built-in scheduled batches in dry-run mode", False),
-    FieldSpec("MAX_CI_MONITOR_SECONDS", "max_ci_monitor_seconds", "budgets", "number", "DECLARED_ONLY", "Bounded CI polling is a roadmap item", 900),
-    FieldSpec("MAX_CONCURRENT_REPOSITORIES", "max_concurrent_repositories", "budgets", "number", "DECLARED_ONLY", "CLI/API currently processes repositories sequentially (1)", 1),
+    FieldSpec("MAX_CI_MONITOR_SECONDS", "max_ci_monitor_seconds", "budgets", "number", "WIRED", "Bounded CI check polling window for Tier 2 auto-merge (seconds)", 900),
+    FieldSpec("MAX_CONCURRENT_REPOSITORIES", "max_concurrent_repositories", "budgets", "number", "WIRED", "Bounded concurrent repository workers in batch orchestrator (1-10)", 1),
     # Optional, Secrets & Notifications
     FieldSpec("DATABASE_URL", "database_url", "notify", "secret", "WIRED", "PostgreSQL DSN for cloud distributed state (falls back to SQLite WAL when unset)", None, is_secret=True, editable=True),
     FieldSpec("GITHUB_TOKEN", "github_token", "notify", "secret", "WIRED", "GitHub API & git credential (write-only; always redacted)", None, is_secret=True, editable=True),
@@ -80,7 +80,7 @@ CONFIG_FIELD_SPECS: tuple[FieldSpec, ...] = (
     FieldSpec("NEW_REPOS_PRIVATE_BY_DEFAULT", "new_repos_private_by_default", "notify", "boolean", "WIRED", "New scaffolded repositories default to private", True),
     # Danger Zone
     FieldSpec("AUTO_MERGE_TIER_2", "auto_merge_tier_2", "danger", "boolean", "WIRED", "Requires explicit typed confirmation + passing CI checks", False, requires_typed_confirmation=True),
-    FieldSpec("ALLOW_REPO_CREATION", "allow_repo_creation", "danger", "boolean", "WIRED", "P0 #1 Warning: bootstrap helper pushes directly to main", False, requires_typed_confirmation=True),
+    FieldSpec("ALLOW_REPO_CREATION", "allow_repo_creation", "danger", "boolean", "WIRED", "Scaffolds new repos via auto_init=True + ai/scaffold-* Draft PR (never pushes main)", False, requires_typed_confirmation=True),
 )
 
 SPECS_BY_KEY: dict[str, FieldSpec] = {spec.key: spec for spec in CONFIG_FIELD_SPECS}

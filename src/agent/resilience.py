@@ -5,9 +5,10 @@ from __future__ import annotations
 import random
 import shutil
 import subprocess
+import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
@@ -77,33 +78,37 @@ def retry_with_backoff(
 
 @dataclass
 class InfrastructureCircuitBreaker:
-    """Trips after consecutive infrastructure outages (Docker, Gemini, or GitHub outages)."""
+    """Thread-safe circuit breaker tripping after consecutive infrastructure outages."""
 
     failure_threshold: int = 3
     consecutive_failures: int = 0
     tripped_reason: str | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     @property
     def is_open(self) -> bool:
         """Return True when consecutive failures reached `failure_threshold`."""
-        return self.tripped_reason is not None
+        with self._lock:
+            return self.tripped_reason is not None
 
     def record_success(self) -> None:
         """Reset consecutive infrastructure failure counter on any clean repo run."""
-        self.consecutive_failures = 0
+        with self._lock:
+            self.consecutive_failures = 0
 
     def record_infra_failure(self, reason: str) -> None:
         """Record an infrastructure failure and trip the breaker at threshold."""
-        self.consecutive_failures += 1
-        if self.consecutive_failures >= self.failure_threshold:
-            self.tripped_reason = (
-                f"Circuit breaker opened after {self.consecutive_failures} consecutive "
-                f"infrastructure failures. Last error: {reason}"
-            )
-            _LOGGER.error(
-                "infrastructure_circuit_breaker_tripped",
-                extra={"failures": self.consecutive_failures, "reason": reason},
-            )
+        with self._lock:
+            self.consecutive_failures += 1
+            if self.consecutive_failures >= self.failure_threshold:
+                self.tripped_reason = (
+                    f"Circuit breaker opened after {self.consecutive_failures} consecutive "
+                    f"infrastructure failures. Last error: {reason}"
+                )
+                _LOGGER.error(
+                    "infrastructure_circuit_breaker_tripped",
+                    extra={"failures": self.consecutive_failures, "reason": reason},
+                )
 
 
 class WorkspaceHealer:

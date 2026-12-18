@@ -380,3 +380,115 @@ def test_production_api_endpoints_and_cli_modes(
     monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "cli_state.db"))
     assert prod_main(["--check"]) == 0
     assert prod_main(["--status"]) == 0
+    # Non-localhost --serve without CONTROL_PLANE_TOKEN must fail closed
+    assert prod_main(["--serve", "--host", "0.0.0.0"]) == 1
+
+
+def test_bounded_ci_polling_concurrency_and_spa_serving(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify bounded CI monitor polling, concurrent batch execution, SPA serving, and security headers."""
+    from types import SimpleNamespace
+    from src.github_tools.client import GitHubClient
+    from src.github_tools.models import AutonomyTier
+    from src.guards.budget import BudgetGuard
+
+    # 1. Bounded CI polling in try_auto_merge_pr
+    gh = MagicMock()
+    repo = MagicMock()
+    gh.get_repo.return_value = repo
+    pr = MagicMock(draft=False, merged=False, state="open", head=SimpleNamespace(sha="abc"))
+    pr.merge.return_value = SimpleNamespace(merged=True)
+    repo.get_pull.return_value = pr
+    commit = MagicMock()
+    repo.get_commit.return_value = commit
+    commit.get_combined_status.return_value = SimpleNamespace(state="pending", total_count=0)
+
+    polls = {"count": 0}
+
+    def _check_runs() -> list[Any]:
+        polls["count"] += 1
+        if polls["count"] < 3:
+            return [SimpleNamespace(name="ci", status="in_progress", conclusion=None)]
+        return [SimpleNamespace(name="ci", status="completed", conclusion="success")]
+
+    commit.get_check_runs.side_effect = _check_runs
+    clock_val = {"t": 0.0}
+
+    def _fake_sleep(sec: float) -> None:
+        clock_val["t"] += sec
+
+    client_gh = GitHubClient(
+        github_token="ghp_test_token_1234567890abcdef123456",
+        allowed_repos=["acme/demo"],
+        budget_guard=BudgetGuard(),
+        github_instance=gh,
+    )
+    merge_res = client_gh.try_auto_merge_pr(
+        "acme/demo",
+        10,
+        AutonomyTier.TIER_2_AUTO_MERGE,
+        auto_merge_enabled=True,
+        max_ci_monitor_seconds=60,
+        poll_interval_seconds=5.0,
+        sleep_fn=_fake_sleep,
+        time_fn=lambda: clock_val["t"],
+    )
+    assert merge_res.merged is True
+    assert polls["count"] == 3
+
+    # 2. Evaluated task quota cap in ProductionStateStore
+    store = ProductionStateStore(db_path=tmp_path / "eval_cap.db")
+    store.record_usage("acme/demo", tasks_evaluated_delta=2)
+    q = store.check_quotas("acme/demo", 3, 100_000, 2, 3, max_tasks_evaluated_per_repo=2)
+    assert q.allowed is False
+    assert "evaluated task limit" in q.reason
+
+    # 3. Concurrent batch execution (max_concurrent_repositories=2)
+    settings_conc = Settings(
+        _env_file=None,
+        github_token="ghp_test_token_1234567890abcdef123456",
+        gemini_api_key="AIzaSyDummyKeyValue123456789012345",
+        github_opted_in_repos=["acme/r1", "acme/r2", "acme/r3"],
+        max_concurrent_repositories=2,
+        workspace_dir=tmp_path / "ws_conc",
+        state_db_path=tmp_path / "conc.db",
+    )
+    reaper = MagicMock(spec=DockerReaper)
+    reaper.is_healthy.return_value = True
+    reaper.reap_stale.return_value = 0
+    orch = ProductionBatchOrchestrator(
+        settings=settings_conc,
+        state_store=ProductionStateStore(db_path=tmp_path / "conc.db"),
+        run_single_repo_fn=lambda r, _t, _d, _id: {"status": "dry_run_passed", "tokens_used": 10},
+        preflight_fn=lambda _r, _t, _d: (True, "ok"),
+        reaper=reaper,
+    )
+    conc_summary = orch.run_daily_batch(dry_run=True, resume=False, no_notify=True)
+    assert conc_summary.status == "completed"
+    assert len(conc_summary.outcomes) == 3
+
+    # 4. SPA static serving + security headers + 404 on unknown /api/ path
+    monkeypatch.delenv("CONTROL_PLANE_TOKEN", raising=False)
+    web_root = tmp_path / "web_root"
+    dist = web_root / "frontend" / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>Control Plane UI</body></html>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log('ok');", encoding="utf-8")
+    (web_root / ".env").write_text("OPTED_IN_REPOS=acme/demo\n", encoding="utf-8")
+
+    app = create_app(
+        store=ControlPlaneStore(root_dir=web_root, data_dir=web_root / "data", env_path=web_root / ".env"),
+        docker_probe=lambda: (True, None),
+    )
+    with TestClient(app) as tc:
+        root_res = tc.get("/")
+        assert root_res.status_code == 200
+        assert "Control Plane UI" in root_res.text
+        assert root_res.headers.get("x-content-type-options") == "nosniff"
+        assert root_res.headers.get("x-frame-options") == "DENY"
+
+        api_404 = tc.get("/api/does-not-exist")
+        assert api_404.status_code == 404
+

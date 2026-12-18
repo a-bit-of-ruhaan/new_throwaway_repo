@@ -48,6 +48,7 @@ class RepoQuotaStatus:
     repo_prs_used: int
     repo_tasks_used: int
     tokens_used: int
+    repo_tasks_evaluated: int = 0
 
 
 class ProductionStateStore:
@@ -273,6 +274,7 @@ class ProductionStateStore:
         max_prs_per_repo_per_day: int,
         max_tasks_impl_per_repo_per_day: int,
         usage_date: str | None = None,
+        max_tasks_evaluated_per_repo: int | None = None,
     ) -> RepoQuotaStatus:
         """Verify global and per-repository daily quotas before dispatching a repo run."""
         day = usage_date or utc_today()
@@ -284,7 +286,7 @@ class ProductionStateStore:
             r = conn.execute(
                 self._p(
                     """
-                    SELECT prs_opened, tasks_implemented
+                    SELECT prs_opened, tasks_implemented, tasks_evaluated
                     FROM repo_daily_usage
                     WHERE usage_date = ? AND repo_full_name = ?
                     """
@@ -296,6 +298,7 @@ class ProductionStateStore:
         g_tokens = int(g["tokens_spent"]) if g else 0
         r_prs = int(r["prs_opened"]) if r else 0
         r_tasks = int(r["tasks_implemented"]) if r else 0
+        r_eval = int(r["tasks_evaluated"]) if r else 0
 
         if g_prs >= max_prs_per_day:
             return RepoQuotaStatus(
@@ -305,6 +308,7 @@ class ProductionStateStore:
                 r_prs,
                 r_tasks,
                 g_tokens,
+                r_eval,
             )
         if g_tokens >= max_tokens_per_day:
             return RepoQuotaStatus(
@@ -314,6 +318,7 @@ class ProductionStateStore:
                 r_prs,
                 r_tasks,
                 g_tokens,
+                r_eval,
             )
         if r_prs >= max_prs_per_repo_per_day:
             return RepoQuotaStatus(
@@ -323,6 +328,7 @@ class ProductionStateStore:
                 r_prs,
                 r_tasks,
                 g_tokens,
+                r_eval,
             )
         if r_tasks >= max_tasks_impl_per_repo_per_day:
             return RepoQuotaStatus(
@@ -332,8 +338,19 @@ class ProductionStateStore:
                 r_prs,
                 r_tasks,
                 g_tokens,
+                r_eval,
             )
-        return RepoQuotaStatus(True, "ok", g_prs, r_prs, r_tasks, g_tokens)
+        if max_tasks_evaluated_per_repo is not None and r_eval >= max_tasks_evaluated_per_repo:
+            return RepoQuotaStatus(
+                False,
+                f"Per-repo daily evaluated task limit reached ({r_eval}/{max_tasks_evaluated_per_repo})",
+                g_prs,
+                r_prs,
+                r_tasks,
+                g_tokens,
+                r_eval,
+            )
+        return RepoQuotaStatus(True, "ok", g_prs, r_prs, r_tasks, g_tokens, r_eval)
 
     def record_usage(
         self,

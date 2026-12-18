@@ -244,50 +244,87 @@ class ProductionBatchOrchestrator:
             paused = {p.strip().lower() for p in self.settings.paused_repos}
             completed_today = self.store.get_completed_repos_today() if resume else set()
             ordered_repos = fair_repository_order(target_repos)
+            max_workers = max(1, int(self.settings.max_concurrent_repositories))
 
+            pending_repos: list[str] = []
             for repo in ordered_repos:
-                if self._shutdown_event.is_set():
-                    summary.stopped_reason = "graceful_shutdown_signal"
-                    break
-
-                remaining_global = global_deadline - time.monotonic()
-                if remaining_global < 45.0:
-                    summary.stopped_reason = f"global_runtime_budget_exhausted ({global_limit}s)"
-                    _LOGGER.warning(
-                        "batch_stopped_global_deadline",
-                        extra={"batch_id": batch_id, "reason": summary.stopped_reason},
-                    )
-                    break
-
-                if breaker.is_open:
-                    summary.stopped_reason = breaker.tripped_reason
-                    break
-
                 if repo.strip().lower() in paused:
                     summary.outcomes.append(RepoExecutionOutcome(repo, "skipped_paused", 0.0))
                     continue
-
                 if resume and repo in completed_today:
                     _LOGGER.info("batch_skip_completed_checkpoint", extra={"repo": repo})
                     summary.outcomes.append(
                         RepoExecutionOutcome(repo, "skipped_already_completed", 0.0)
                     )
                     continue
+                pending_repos.append(repo)
 
-                repo_timeout = min(
-                    float(self.settings.max_repo_runtime_seconds),
-                    max(30.0, remaining_global - 15.0),
-                )
-                outcome = self._execute_single_repo(
-                    batch_id=batch_id,
-                    repo=repo,
-                    task=task,
-                    dry_run=dry_run,
-                    timeout_seconds=repo_timeout,
-                    breaker=breaker,
-                    runner_fn=runner_fn,
-                )
-                summary.outcomes.append(outcome)
+            if max_workers == 1:
+                for repo in pending_repos:
+                    if self._shutdown_event.is_set():
+                        summary.stopped_reason = "graceful_shutdown_signal"
+                        break
+
+                    remaining_global = global_deadline - time.monotonic()
+                    if remaining_global < 45.0:
+                        summary.stopped_reason = f"global_runtime_budget_exhausted ({global_limit}s)"
+                        _LOGGER.warning(
+                            "batch_stopped_global_deadline",
+                            extra={"batch_id": batch_id, "reason": summary.stopped_reason},
+                        )
+                        break
+
+                    if breaker.is_open:
+                        summary.stopped_reason = breaker.tripped_reason
+                        break
+
+                    repo_timeout = min(
+                        float(self.settings.max_repo_runtime_seconds),
+                        max(30.0, remaining_global - 15.0),
+                    )
+                    outcome = self._execute_single_repo(
+                        batch_id=batch_id,
+                        repo=repo,
+                        task=task,
+                        dry_run=dry_run,
+                        timeout_seconds=repo_timeout,
+                        breaker=breaker,
+                        runner_fn=runner_fn,
+                    )
+                    summary.outcomes.append(outcome)
+            else:
+                for idx in range(0, len(pending_repos), max_workers):
+                    if self._shutdown_event.is_set():
+                        summary.stopped_reason = "graceful_shutdown_signal"
+                        break
+                    remaining_global = global_deadline - time.monotonic()
+                    if remaining_global < 45.0:
+                        summary.stopped_reason = f"global_runtime_budget_exhausted ({global_limit}s)"
+                        break
+                    if breaker.is_open:
+                        summary.stopped_reason = breaker.tripped_reason
+                        break
+                    chunk = pending_repos[idx : idx + max_workers]
+                    repo_timeout = min(
+                        float(self.settings.max_repo_runtime_seconds),
+                        max(30.0, remaining_global - 15.0),
+                    )
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunk)) as pool:
+                        futs = [
+                            pool.submit(
+                                self._execute_single_repo,
+                                batch_id=batch_id,
+                                repo=repo,
+                                task=task,
+                                dry_run=dry_run,
+                                timeout_seconds=repo_timeout,
+                                breaker=breaker,
+                                runner_fn=runner_fn,
+                            )
+                            for repo in chunk
+                        ]
+                        for fut in futs:
+                            summary.outcomes.append(fut.result())
 
             summary.status = "completed_with_stop" if summary.stopped_reason else "completed"
         except Exception as exc:  # noqa: BLE001
@@ -329,6 +366,7 @@ class ProductionBatchOrchestrator:
             max_tokens_per_day=self.settings.max_tokens_per_run,
             max_prs_per_repo_per_day=self.settings.max_prs_per_repo_per_day,
             max_tasks_impl_per_repo_per_day=self.settings.max_tasks_implemented_per_repo_per_day,
+            max_tasks_evaluated_per_repo=self.settings.max_tasks_evaluated_per_repo,
         )
         if not quota.allowed:
             _LOGGER.info("repo_skipped_quota", extra={"repo": repo, "reason": quota.reason})

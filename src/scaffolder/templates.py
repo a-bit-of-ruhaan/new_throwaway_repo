@@ -266,13 +266,22 @@ def scaffold_idea_repo(
             allow_repo_creation=deps.settings.allow_repo_creation,
         )
         remote_url = f"https://github.com/{meta.full_name}.git"
-        deps.git_ops.init_and_push_new_repo(
+        push_res = deps.git_ops.init_and_push_new_repo(
             repo_full_name=meta.full_name,
             local_dir=target_dir,
             remote_url=remote_url,
             commit_message=f"chore: initial {idea.stack} scaffold",
             sandbox_results=sandbox_results,
             push=True,
+            base_branch=meta.default_branch,
+        )
+        pr_res = deps.github_client.open_scaffold_pull_request(
+            repo_full_name=meta.full_name,
+            title=f"chore: initial {idea.stack} scaffold",
+            body=f"Initial sandbox-verified `{idea.stack}` scaffold for `{meta.full_name}`.",
+            head_branch=push_res.branch_name,
+            base_branch=meta.default_branch,
+            sandbox_results=sandbox_results,
         )
         if idea.source_type == "issue" and idea.source_id.isdigit():
             issue_num = int(idea.source_id)
@@ -280,13 +289,15 @@ def scaffold_idea_repo(
             deps.github_client.comment_on_issue(
                 ideas_repo,
                 issue_num,
-                f"Scaffolded new `{idea.stack}` repository `{meta.full_name}`: {meta.html_url}",
+                f"Scaffolded new `{idea.stack}` repository `{meta.full_name}` ({meta.html_url}) "
+                f"with Draft PR #{pr_res.number}: {pr_res.url}",
             )
         return ScaffoldResult(
             idea_repo_name=idea.repo_name,
             status="repo_created",
             repo_url=meta.html_url,
-            reason=f"Created and pushed {meta.full_name}",
+            pr_url=pr_res.url,
+            reason=f"Created {meta.full_name} and opened Draft PR #{pr_res.number} from {push_res.branch_name}",
         )
     except BudgetExceededError as exc:
         return ScaffoldResult(

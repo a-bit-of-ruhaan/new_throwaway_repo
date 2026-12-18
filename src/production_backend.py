@@ -57,6 +57,11 @@ def build_cli_parser() -> argparse.ArgumentParser:
     parser.add_argument("--serve", action="store_true", help="Run the FastAPI Control Plane server")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host for --serve (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8000, help="Bind port for --serve (default: 8000)")
+    parser.add_argument(
+        "--allow-unauthenticated",
+        action="store_true",
+        help="Allow binding --serve to non-localhost without CONTROL_PLANE_TOKEN",
+    )
     parser.add_argument("--run-daily", action="store_true", help="Execute one crash-proof daily maintenance batch")
     parser.add_argument("--check", action="store_true", help="Run preflight health checks (DB, Docker, config)")
     parser.add_argument("--status", action="store_true", help="Print today's UTC budgets and active locks")
@@ -115,6 +120,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.serve:
+        is_local = args.host in {"127.0.0.1", "localhost", "::1"}
+        token_set = bool(
+            settings.control_plane_token and settings.control_plane_token.get_secret_value().strip()
+        )
+        if not is_local and not token_set and not args.allow_unauthenticated:
+            sys.stderr.write(
+                "Refusing to bind --serve to non-localhost without CONTROL_PLANE_TOKEN configured.\n"
+            )
+            return 1
         import uvicorn
 
         cp_store = ControlPlaneStore()

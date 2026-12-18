@@ -35,6 +35,7 @@ class ScaffoldResult:
         "disabled",
     ]
     repo_url: str | None = None
+    pr_url: str | None = None
     reason: str = ""
 
 
