@@ -81,7 +81,10 @@ async function requestJson(path, options = {}) {
 
 export const api = {
   getHealth: () => requestJson('/api/health'),
+  getHealthReady: () => requestJson('/api/health/ready'),
   getStatus: () => requestJson('/api/status'),
+  getBatches: (limit = 20) => requestJson(`/api/batches?limit=${limit}`),
+  getLocks: () => requestJson('/api/locks'),
   getAudit: () => requestJson('/api/audit'),
   getRepos: () => requestJson('/api/repos'),
   addRepo: (repo) =>
@@ -106,6 +109,8 @@ export const api = {
   getRun: (runId) => requestJson(`/api/runs/${encodeURIComponent(runId)}`),
   dispatchRun: (payload) =>
     requestJson('/api/runs', { method: 'POST', body: JSON.stringify(payload) }),
+  triggerBatch: (payload) =>
+    requestJson('/api/runs/trigger', { method: 'POST', body: JSON.stringify(payload) }),
   cancelRun: (runId) =>
     requestJson(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
   fetchRunReport: async (runId, format = 'json') => {
