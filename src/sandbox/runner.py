@@ -17,6 +17,7 @@ from src.sandbox.models import (
     SandboxResult,
     SandboxRunOptions,
 )
+from src.sandbox.reaper import MANAGED_LABEL_KEY, MANAGED_LABEL_VAL
 
 _LOGGER = get_logger("sandbox.runner")
 
@@ -133,6 +134,13 @@ class DockerSandboxRunner:
         environment = {**_SAFE_DEFAULT_ENV, **opts.env}
         mount_mode = "ro" if opts.read_only_workspace else "rw"
 
+        labels: dict[str, str] = {
+            MANAGED_LABEL_KEY: MANAGED_LABEL_VAL,
+            "started-at": f"{time.time():.3f}",
+        }
+        if opts.run_id:
+            labels["run-id"] = opts.run_id
+
         run_kwargs: dict[str, Any] = {
             "image": image,
             "command": validated_command,
@@ -152,6 +160,7 @@ class DockerSandboxRunner:
             },
             "working_dir": opts.workdir,
             "environment": environment,
+            "labels": labels,
             "detach": True,
         }
 

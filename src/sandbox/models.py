@@ -52,6 +52,7 @@ class SandboxRunOptions:
     read_only_workspace: bool = True
     env: dict[str, str] = field(default_factory=dict)
     workdir: str = "/workspace"
+    run_id: str | None = None
 
 
 class SandboxConfig(BaseModel):
@@ -93,6 +94,7 @@ class SandboxConfig(BaseModel):
         read_only_workspace: bool = True,
         env: dict[str, str] | None = None,
         workdir: str = "/workspace",
+        run_id: str | None = None,
     ) -> SandboxRunOptions:
         """Convert this config into `SandboxRunOptions` for container execution."""
         return SandboxRunOptions(
@@ -104,6 +106,7 @@ class SandboxConfig(BaseModel):
             read_only_workspace=read_only_workspace,
             env=dict(env) if env else {},
             workdir=workdir,
+            run_id=run_id,
         )
 
 

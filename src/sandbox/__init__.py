@@ -9,11 +9,15 @@ from src.sandbox.models import (
     SandboxResult,
     SandboxRunOptions,
 )
+from src.sandbox.reaper import DockerReaper, MANAGED_LABEL_KEY, MANAGED_LABEL_VAL
 from src.sandbox.runner import DockerSandboxRunner
 
 __all__ = [
+    "DockerReaper",
     "DockerSandboxRunner",
     "DockerUnavailableError",
+    "MANAGED_LABEL_KEY",
+    "MANAGED_LABEL_VAL",
     "ProjectProfile",
     "SandboxConfig",
     "SandboxError",

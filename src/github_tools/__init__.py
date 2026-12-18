@@ -2,6 +2,7 @@
 
 from src.github_tools.client import GitHubClient
 from src.github_tools.git_ops import GitWorkspaceManager
+from src.github_tools.preflight import check_repo_permissions
 from src.github_tools.models import (
     AutonomyTier,
     AutoMergeResult,
@@ -54,6 +55,7 @@ __all__ = [
     "assert_repo_allowed",
     "assert_safe_branch",
     "build_feature_branch_name",
+    "check_repo_permissions",
     "is_protected_branch",
     "resolve_autonomy_tier",
 ]

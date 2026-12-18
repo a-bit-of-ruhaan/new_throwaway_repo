@@ -71,19 +71,33 @@ jobs:
       - name: Build Python sandbox image
         run: docker build -t repo-maintainer-python-sandbox:latest -f docker/Dockerfile.python-sandbox .
 
+      - name: Restore SQLite daily budget & lock state
+        uses: actions/cache@v4
+        with:
+          path: data/agent_state.db
+          key: agent-state-${{ github.run_id }}
+          restore-keys: |
+            agent-state-
+
       - name: Validate required configuration
         env:
-          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_API_KEY_BACKUP_1 }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
         run: |
-          test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY is not configured"; exit 1; }
+          test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY (or backup) is not configured"; exit 1; }
           test -n "$OPTED_IN_REPOS" || { echo "::error::OPTED_IN_REPOS is not configured"; exit 1; }
 
       - name: Run Autonomous Repo Maintainer
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY_BACKUP_1: ${{ secrets.GEMINI_API_KEY_BACKUP_1 }}
+          GEMINI_API_KEY_BACKUP_2: ${{ secrets.GEMINI_API_KEY_BACKUP_2 }}
+          GEMINI_API_KEY_BACKUP_3: ${{ secrets.GEMINI_API_KEY_BACKUP_3 }}
+          GEMINI_API_KEY_BACKUP_4: ${{ secrets.GEMINI_API_KEY_BACKUP_4 }}
+          GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
+          PAUSED_REPOS: ${{ vars.PAUSED_REPOS || '[]' }}
+          AUTONOMY_TIER: ${{ vars.AUTONOMY_TIER || 'pr_review_required' }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           SANDBOX_PYTHON_IMAGE: repo-maintainer-python-sandbox:latest
@@ -93,10 +107,12 @@ jobs:
           IDEAS_REPO: ${{ vars.IDEAS_REPO }}
           ALLOW_REPO_CREATION: ${{ vars.ALLOW_REPO_CREATION || 'false' }}
           MAX_REPOS_PER_DAY: ${{ vars.MAX_REPOS_PER_DAY || '1' }}
+          ENABLE_OSV_CHECK: ${{ vars.ENABLE_OSV_CHECK || 'true' }}
           STATE_DB_PATH: data/agent_state.db
           INPUT_REPO: ${{ inputs.repo }}
           INPUT_TASK: ${{ inputs.task || 'auto' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SCHEDULED_DRY_RUN: ${{ vars.SCHEDULED_DRY_RUN || 'false' }}
           INPUT_SCAFFOLD_IDEAS: ${{ inputs.scaffold_ideas }}
           INPUT_PROPOSE_EXTRACTIONS: ${{ inputs.propose_extractions }}
           INPUT_INSPECT_ONLY: ${{ inputs.inspect_only }}
@@ -108,7 +124,7 @@ jobs:
             args+=(--all)
           fi
           args+=(--task "$INPUT_TASK")
-          if [ "$INPUT_DRY_RUN" = "true" ]; then
+          if [ "$INPUT_DRY_RUN" = "true" ] || { [ -z "$INPUT_DRY_RUN" ] && [ "$INPUT_SCHEDULED_DRY_RUN" = "true" ]; }; then
             args+=(--dry-run)
           fi
           if [ "$INPUT_SCAFFOLD_IDEAS" = "true" ]; then

@@ -24,6 +24,10 @@ dependencies = [
 dev = [
     "pytest>=8.0",
 ]
+ui = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+]
 
 [tool.setuptools.packages.find]
 include = ["src*"]

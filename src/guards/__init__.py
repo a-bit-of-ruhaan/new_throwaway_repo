@@ -17,13 +17,16 @@ from src.guards.secret_scanner import (
     scan_text,
 )
 from src.guards.repository_lock import RepositoryLock, repository_lock
+from src.guards.state_store import ProductionStateStore, RepoQuotaStatus
 
 __all__ = [
     "BranchProtectionError",
     "BudgetGuard",
     "PROTECTED_BRANCHES",
+    "ProductionStateStore",
     "PushGateDecision",
     "PushGateError",
+    "RepoQuotaStatus",
     "SecretFinding",
     "SecretScanResult",
     "RepositoryLock",

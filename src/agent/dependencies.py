@@ -44,6 +44,18 @@ class VulnerabilityFinding:
     source_file: str
 
 
+OsvStatus = Literal["clean", "vulnerable", "unknown", "check_failed", "disabled", "not_applicable"]
+
+
+@dataclass(frozen=True)
+class OsvCheckResult:
+    """Explicit OSV check outcome preserving error/unknown visibility."""
+
+    findings: list[VulnerabilityFinding]
+    status: OsvStatus
+    detail: str
+
+
 def _parse_pep508_line(raw_line: str, source_file: str) -> DependencySpec | None:
     without_comment = raw_line.split("#", 1)[0].strip()
     if not without_comment:
@@ -193,15 +205,26 @@ def _extract_fixed_version(vuln: dict[str, Any]) -> str | None:
     return None
 
 
-def check_osv_vulnerabilities(
+def check_osv_with_status(
     deps: list[DependencySpec],
     http_client: httpx.Client | None = None,
     timeout: float = 10.0,
-) -> list[VulnerabilityFinding]:
-    """Query OSV `querybatch` for pinned dependencies and return vulnerability findings."""
+) -> OsvCheckResult:
+    """Query OSV `querybatch` and return findings plus explicit status (`clean`, `vulnerable`, `unknown`, `check_failed`)."""
+    if not deps:
+        return OsvCheckResult(
+            findings=[],
+            status="not_applicable",
+            detail="No dependency manifests detected.",
+        )
+
     queryable = [dep for dep in deps if dep.version]
     if not queryable:
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="not_applicable",
+            detail=f"{len(deps)} dependency spec(s) found without exact pinned versions; OSV batch query skipped.",
+        )
 
     payload = {
         "queries": [
@@ -226,11 +249,19 @@ def check_osv_vulnerabilities(
             "osv_vulnerability_lookup_failed",
             extra={"error": type(exc).__name__},
         )
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="check_failed",
+            detail=f"OSV API lookup failed ({type(exc).__name__}). Status is UNKNOWN — do not treat as 0 advisories.",
+        )
 
     results = body.get("results") if isinstance(body, dict) else None
     if not isinstance(results, list):
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="unknown",
+            detail="OSV API returned a malformed or missing 'results' payload. Status is UNKNOWN.",
+        )
 
     findings: list[VulnerabilityFinding] = []
     for dep, entry in zip(queryable, results, strict=False):
@@ -256,15 +287,38 @@ def check_osv_vulnerabilities(
                     source_file=dep.source_file,
                 )
             )
-    return findings
+    if findings:
+        return OsvCheckResult(
+            findings=findings,
+            status="vulnerable",
+            detail=f"{len(queryable)} pinned dependencies queried via OSV API · {len(findings)} advisory(ies) found.",
+        )
+    return OsvCheckResult(
+        findings=[],
+        status="clean",
+        detail=f"{len(queryable)} pinned dependencies queried via OSV API · 0 advisories returned.",
+    )
+
+
+def check_osv_vulnerabilities(
+    deps: list[DependencySpec],
+    http_client: httpx.Client | None = None,
+    timeout: float = 10.0,
+) -> list[VulnerabilityFinding]:
+    """Query OSV `querybatch` for pinned dependencies and return vulnerability findings."""
+    return check_osv_with_status(deps, http_client=http_client, timeout=timeout).findings
 
 
 def format_dependency_report(
     deps: list[DependencySpec],
     findings: list[VulnerabilityFinding],
+    osv_status: str | None = None,
+    osv_detail: str | None = None,
 ) -> str:
     """Format a concise prompt-ready dependency and advisory summary."""
     if not deps and not findings:
+        if osv_status in {"unknown", "check_failed"}:
+            return f"No dependency manifests detected. OSV Status: {osv_status.upper()} ({osv_detail or 'lookup failed'})."
         return "No dependency manifests detected."
 
     lines: list[str] = [f"Detected {len(deps)} dependency spec(s):"]
@@ -282,6 +336,12 @@ def format_dependency_report(
                 f"- {finding.advisory_id}: {finding.package}=={finding.current_version}"
                 f"{fix_note} ({finding.source_file}) — {finding.summary}"
             )
+    elif osv_status in {"unknown", "check_failed"}:
+        lines.append(
+            f"OSV Security Advisories: {osv_status.upper()} ({osv_detail or 'advisory lookup did not complete'})."
+        )
+    elif osv_status == "disabled":
+        lines.append("OSV Security Advisories: disabled by configuration.")
     else:
         lines.append("OSV Security Advisories: none detected.")
 

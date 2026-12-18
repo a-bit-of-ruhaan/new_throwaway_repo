@@ -44,6 +44,10 @@ class Settings(BaseSettings):
 
     # Gemini 4 / LangChain (Phase 4)
     gemini_api_key: SecretStr | None = None
+    gemini_api_key_backup_1: SecretStr | None = None
+    gemini_api_key_backup_2: SecretStr | None = None
+    gemini_api_key_backup_3: SecretStr | None = None
+    gemini_api_key_backup_4: SecretStr | None = None
     gemini_model: str = "gemini-4-hydrogen"
     autonomy_tier: Literal["read_only", "pr_review_required", "auto_merge_safe"] = (
         "pr_review_required"
@@ -69,16 +73,17 @@ class Settings(BaseSettings):
 
     # Phase 4: LangGraph Agent Loop
     workspace_dir: Path = Field(default=Path(".workspaces"))
+    reports_dir: Path = Field(default=Path("data/reports"))
     max_prs_per_run: int = Field(
         default=3,
         ge=1,
-        le=20,
+        le=50,
         validation_alias=AliasChoices("max_prs_per_day", "max_prs_per_run"),
     )
     max_tokens_per_run: int = Field(
         default=150_000,
         ge=1000,
-        le=2_000_000,
+        le=5_000_000,
         validation_alias=AliasChoices("max_tokens_per_day", "max_tokens_per_run"),
     )
     agent_max_retries: int = Field(default=3, ge=1, le=10)
@@ -90,21 +95,49 @@ class Settings(BaseSettings):
     max_repo_runtime_seconds: int = Field(default=600, ge=30, le=7_200)
     max_concurrent_repositories: int = Field(default=1, ge=1, le=10)
     max_ci_monitor_seconds: int = Field(default=900, ge=60, le=7_200)
-    paused_repos: list[str] = Field(default_factory=list)
+    lock_ttl_seconds: int = Field(default=900, ge=120, le=7_200)
+    paused_repos: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
-    # Phase 6: Dependencies, Ideas Scaffolder & Module Extraction
+    # Phase 6: Dependencies, Ideas Scaffolder, Storage & Built-in Scheduler
     ideas_repo: str | None = None
     ideas_approved_label: str = "scaffold-approved"
     allow_repo_creation: bool = False
     new_repos_private_by_default: bool = True
     max_repos_per_day: int = Field(default=1, ge=1, le=5)
     enable_osv_check: bool = True
+    database_url: SecretStr | None = None
     state_db_path: Path | None = None
+    control_plane_token: SecretStr | None = None
+    scheduler_enabled: bool = False
+    scheduler_utc_hour: int = Field(default=3, ge=0, le=23)
+    scheduler_utc_minute: int = Field(default=17, ge=0, le=59)
+    scheduled_dry_run: bool = False
 
     @property
     def repo_list(self) -> list[str]:
         """Return opted-in repositories configured for automated maintenance."""
         return list(self.github_opted_in_repos)
+
+    @property
+    def gemini_api_keys(self) -> list[str]:
+        """Return ordered, deduplicated non-empty Gemini API keys (primary + up to 4 backups)."""
+        candidates = (
+            self.gemini_api_key,
+            self.gemini_api_key_backup_1,
+            self.gemini_api_key_backup_2,
+            self.gemini_api_key_backup_3,
+            self.gemini_api_key_backup_4,
+        )
+        keys: list[str] = []
+        seen: set[str] = set()
+        for item in candidates:
+            if item is None:
+                continue
+            val = item.get_secret_value().strip()
+            if val and val not in seen:
+                seen.add(val)
+                keys.append(val)
+        return keys
 
     @field_validator("github_opted_in_repos", mode="before")
     @classmethod
@@ -126,10 +159,10 @@ class Settings(BaseSettings):
             return [item.strip() for item in cleaned.split(",") if item.strip()]
         raise ValueError("OPTED_IN_REPOS must be a list, JSON array, or comma-separated string.")
 
-    @field_validator("state_db_path", mode="before")
+    @field_validator("state_db_path", "database_url", mode="before")
     @classmethod
-    def _validate_state_db_path(cls, value: object) -> object:
-        """Coerce empty string STATE_DB_PATH='' to None."""
+    def _validate_empty_optional(cls, value: object) -> object:
+        """Coerce empty string STATE_DB_PATH='' or DATABASE_URL='' to None."""
         if isinstance(value, str) and not value.strip():
             return None
         return value

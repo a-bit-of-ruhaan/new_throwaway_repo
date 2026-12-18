@@ -53,7 +53,10 @@ class BudgetGuard:
     def _connect(self) -> tuple[sqlite3.Connection, bool]:
         if self._mem_conn is not None:
             return self._mem_conn, False
-        return sqlite3.connect(self.db_path), True
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=10000;")
+        return conn, True
 
     def _init_db(self) -> None:
         conn, should_close = self._connect()

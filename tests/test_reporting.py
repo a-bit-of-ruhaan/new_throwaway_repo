@@ -127,7 +127,10 @@ def test_github_workflows_exist_and_parse_cleanly() -> None:
     run_step = maintain_job["steps"][-1]
     env = run_step["env"]
     assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
-    assert env["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert env["GITHUB_TOKEN"] in {
+        "${{ github.token }}",
+        "${{ secrets.AGENT_GITHUB_TOKEN || github.token }}",
+    }
     assert env["DISCORD_WEBHOOK_URL"] == "${{ secrets.DISCORD_WEBHOOK_URL }}"
     assert env["OPTED_IN_REPOS"] == "${{ vars.OPTED_IN_REPOS }}"
 
