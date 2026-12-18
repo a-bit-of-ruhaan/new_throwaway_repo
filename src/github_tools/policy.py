@@ -39,6 +39,14 @@ _TIER3_CATEGORIES: frozenset[TaskCategory] = frozenset(
         TaskCategory.SECURITY_PATCH,
         TaskCategory.DEPENDENCY_UPDATE,
         TaskCategory.ISSUE_TO_CODE,
+        TaskCategory.BUG_FIX,
+        TaskCategory.RELIABILITY_IMPROVEMENT,
+        TaskCategory.PERFORMANCE_OPTIMIZATION,
+        TaskCategory.MAINTAINABILITY_REFACTOR,
+        TaskCategory.OBSERVABILITY_IMPROVEMENT,
+        TaskCategory.CONFIGURATION_CLEANUP,
+        TaskCategory.ARCHITECTURE_PROPOSAL,
+        TaskCategory.MODULE_EXTRACTION,
     }
 )
 

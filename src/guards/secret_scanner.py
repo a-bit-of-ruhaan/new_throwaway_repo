@@ -24,6 +24,10 @@ _SECRET_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "private_key",
         re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
     ),
+    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("stripe_secret", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+    ("github_fine_grained_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("database_uri", re.compile(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^\s]+:[^\s]+@[^\s]+", re.IGNORECASE)),
 )
 
 _IGNORED_DIRS: frozenset[str] = frozenset({".git", ".venv", "__pycache__", "node_modules"})

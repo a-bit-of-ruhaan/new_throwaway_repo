@@ -12,6 +12,8 @@ from src.agent.state import AgentState
 
 
 def _route_after_inspect(state: AgentState) -> str:
+    if state.get("inspect_only", False):
+        return END
     return "plan_task" if state.get("status") == "ready" else END
 
 
@@ -110,6 +112,7 @@ def run_repo_maintenance(
         "issue_to_code",
     ] = "auto",
     dry_run: bool = False,
+    inspect_only: bool = False,
 ) -> AgentRunSummary:
     """Execute the compiled LangGraph maintenance workflow for `repo_full_name`."""
     app = build_maintainer_graph(deps)
@@ -117,6 +120,7 @@ def run_repo_maintenance(
         "repo_full_name": repo_full_name,
         "requested_task": requested_task,
         "dry_run": dry_run,
+        "inspect_only": inspect_only,
         "max_retries": deps.settings.agent_max_retries,
         "auto_merge_tier_2": deps.settings.auto_merge_tier_2,
         "tier2_max_diff_lines": deps.settings.tier2_max_diff_lines,

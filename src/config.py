@@ -83,6 +83,14 @@ class Settings(BaseSettings):
     )
     agent_max_retries: int = Field(default=3, ge=1, le=10)
     auto_merge_tier_2: bool = False
+    max_tasks_evaluated_per_repo: int = Field(default=10, ge=1, le=100)
+    max_tasks_implemented_per_repo_per_day: int = Field(default=3, ge=1, le=20)
+    max_prs_per_repo_per_day: int = Field(default=2, ge=1, le=20)
+    max_global_runtime_seconds: int = Field(default=1_800, ge=60, le=86_400)
+    max_repo_runtime_seconds: int = Field(default=600, ge=30, le=7_200)
+    max_concurrent_repositories: int = Field(default=1, ge=1, le=10)
+    max_ci_monitor_seconds: int = Field(default=900, ge=60, le=7_200)
+    paused_repos: list[str] = Field(default_factory=list)
 
     # Phase 6: Dependencies, Ideas Scaffolder & Module Extraction
     ideas_repo: str | None = None
@@ -125,6 +133,25 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("paused_repos", mode="before")
+    @classmethod
+    def _validate_paused_repos(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, (list, tuple)):
+            return [str(item).strip() for item in value if str(item).strip()]
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                return []
+            if cleaned.startswith("["):
+                parsed = json.loads(cleaned)
+                if not isinstance(parsed, list):
+                    raise ValueError("PAUSED_REPOS JSON value must be a list.")
+                return [str(item).strip() for item in parsed if str(item).strip()]
+            return [item.strip() for item in cleaned.split(",") if item.strip()]
+        raise ValueError("PAUSED_REPOS must be a list or comma-separated string.")
 
     @field_validator("ideas_repo", mode="before")
     @classmethod

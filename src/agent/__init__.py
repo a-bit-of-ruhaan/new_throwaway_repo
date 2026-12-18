@@ -5,6 +5,7 @@ from src.agent.llm import GeminiLLMClient, StructuredLLMClient
 from src.agent.nodes import AgentDependencies
 from src.agent.schemas import AgentRunSummary, CodeChangeSet, FileEdit, MaintenancePlan
 from src.agent.state import AgentState
+from src.agent.scheduler import fair_repository_order
 
 __all__ = [
     "AgentDependencies",
@@ -17,4 +18,5 @@ __all__ = [
     "StructuredLLMClient",
     "build_maintainer_graph",
     "run_repo_maintenance",
+    "fair_repository_order",
 ]

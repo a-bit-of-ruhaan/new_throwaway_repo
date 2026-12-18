@@ -51,7 +51,7 @@ def _build_planner_prompts(
 ) -> tuple[str, str]:
     system_prompt = (
         "You are a cautious repository maintainer. Plan ONLY a safe, minimal maintenance "
-        "change from: 'docs_sync', 'tests_hygiene', 'dependency_update', or 'issue_to_code'. "
+        "change from the approved existing categories. "
         "When task_category is 'issue_to_code', you MUST set issue_number to an open ai-ready issue. "
         "If no safe, worthwhile improvement is evident, set should_act=false."
     )
@@ -121,14 +121,6 @@ def create_agent_nodes(
 
     def inspect_repo(state: AgentState) -> dict[str, Any]:
         repo_full_name = state["repo_full_name"]
-        dry_run = bool(state.get("dry_run", False))
-
-        if not dry_run and not deps.budget_guard.can_open_pr():
-            return {
-                "status": "budget_exceeded",
-                "reason": "PR budget exhausted before starting repository inspection.",
-                "audit_log": ["inspect_repo: blocked by PR budget"],
-            }
 
         try:
             metadata = deps.github_client.get_repo_metadata(repo_full_name)
@@ -210,7 +202,12 @@ def create_agent_nodes(
             ],
             "dependency_findings": [asdict(f) for f in vuln_findings],
             "has_dependency_manifests": bool(dep_specs),
-            "status": "ready",
+            "status": "no_action" if state.get("inspect_only", False) else "ready",
+            "reason": (
+                "Inspection completed; implementation skipped by --inspect-only."
+                if state.get("inspect_only", False)
+                else ""
+            ),
             "audit_log": [
                 f"inspect_repo: ecosystem={profile.ecosystem}, commands={len(commands)}, "
                 f"ai_ready_issues={len(issues)}, vulns={len(vuln_findings)}"
@@ -315,6 +312,14 @@ def create_agent_nodes(
         attempt = int(state.get("attempt", 0)) + 1
         repo_path = Path(state["repo_path"])
         plan = state["plan"] or {}
+
+        if not state.get("dry_run", False) and not deps.budget_guard.can_open_pr():
+            return {
+                "attempt": attempt,
+                "status": "budget_exceeded",
+                "reason": "PR budget exhausted before generating or publishing changes.",
+                "audit_log": [f"generate_changes(attempt={attempt}): PR budget exhausted"],
+            }
 
         if attempt > 1:
             reset_working_tree(repo_path)

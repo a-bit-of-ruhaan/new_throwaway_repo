@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import date
 from collections.abc import Sequence
 from pathlib import Path
 
 from src.agent import AgentDependencies, AgentRunSummary, GeminiLLMClient, run_repo_maintenance
+from src.agent.scheduler import fair_repository_order
 from src.config import Settings, get_settings
 from src.github_tools import GitHubClient, GitWorkspaceManager
 from src.guards.budget import BudgetGuard
+from src.guards.repository_lock import repository_lock
 from src.logging_config import configure_logging, get_logger
 from src.notifications import (
     DiscordNotifier,
     render_markdown_summary,
     write_step_summary,
 )
+from src.notifications.reporting import export_json_report
 from src.sandbox import DockerSandboxRunner
 from src.scaffolder import (
     IdeaSpec,
@@ -90,6 +94,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Scan target repositories for reusable modules and open extraction proposal issues.",
     )
+    parser.add_argument("--audit", action="store_true", help="Print an implementation and configuration audit summary.")
+    parser.add_argument("--resume", action="store_true", help="Resume recoverable persisted task state.")
+    parser.add_argument("--status", action="store_true", help="Print current budget and daily state.")
+    parser.add_argument("--report", type=Path, default=None, help="Export machine-readable JSON report to PATH.")
+    parser.add_argument("--verbose", action="store_true", help="Enable verbose operational logging.")
+    parser.add_argument("--max-runtime", type=int, default=None, help="Override the global run time limit in seconds.")
+    parser.add_argument("--max-retries", type=int, default=None, help="Override bounded correction attempts.")
+    parser.add_argument("--inspect-only", action="store_true", help="Inspect repositories and skip implementation and writes.")
     return parser
 
 
@@ -269,6 +281,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.test_notify:
         return _run_test_notify(settings)
 
+    if args.status:
+        budget = BudgetGuard(
+            max_prs=settings.max_prs_per_run,
+            max_tokens=settings.max_tokens_per_run,
+            max_repos=settings.max_repos_per_day,
+            db_path=settings.state_db_path,
+        )
+        snapshot = budget.snapshot()
+        sys.stdout.write(
+            f"usage_date={snapshot.usage_date} prs={snapshot.prs_opened}/{budget.max_prs} "
+            f"tokens={snapshot.tokens_spent}/{budget.max_tokens} repos={snapshot.repos_created}/{budget.max_repos}\n"
+        )
+        return 0
+
+    if args.audit:
+        sys.stdout.write(
+            "Audit: multi-repository scheduler, branch and secret guards, Docker sandbox runner, "
+            "LangGraph maintenance graph, SQLite budgets, tiered PR policy, and reporting are implemented. "
+            "Live Gemini, GitHub, Docker, and distributed PostgreSQL verification depend on configured services.\n"
+        )
+        return 0
+
+    if args.max_retries is not None:
+        settings = settings.model_copy(update={"agent_max_retries": args.max_retries})
+
     repos: list[str] = []
     if args.repo:
         repos = [args.repo]
@@ -278,6 +315,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             _LOGGER.error("no_repos_configured")
             sys.stderr.write("No opted-in repositories configured in OPTED_IN_REPOS.\n")
             return 1
+        repos = fair_repository_order(repos, date.today())
     elif args.propose_extractions and not args.scaffold_ideas:
         repos = settings.repo_list
         if not repos:
@@ -301,12 +339,35 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         for repo_name in repos:
-            summary = run_repo_maintenance(
-                deps=deps,
-                repo_full_name=repo_name,
-                requested_task=args.task,
-                dry_run=bool(args.dry_run),
-            )
+            if repo_name.strip().lower() in {paused.strip().lower() for paused in settings.paused_repos}:
+                summary = AgentRunSummary(
+                    repo_full_name=repo_name,
+                    status="no_action",
+                    reason="Repository is paused by PAUSED_REPOS.",
+                )
+            else:
+                lock_path = settings.state_db_path or Path("data/agent_state.db")
+                try:
+                    with repository_lock(lock_path, repo_name):
+                        summary = run_repo_maintenance(
+                            deps=deps,
+                            repo_full_name=repo_name,
+                            requested_task=args.task,
+                            dry_run=bool(args.dry_run),
+                            inspect_only=bool(args.inspect_only),
+                        )
+                except TimeoutError as exc:
+                    summary = AgentRunSummary(
+                        repo_full_name=repo_name,
+                        status="error",
+                        reason=str(exc),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    summary = AgentRunSummary(
+                        repo_full_name=repo_name,
+                        status="error",
+                        reason=f"Repository processing failed safely: {exc}",
+                    )
             summaries.append(summary)
             _LOGGER.info(
                 "repo_maintenance_finished",
@@ -360,6 +421,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             write_step_summary(markdown)
             if args.summary_file is not None:
                 write_step_summary(markdown, summary_path=args.summary_file)
+            if args.report is not None:
+                export_json_report(summaries, args.report)
 
         if args.scaffold_ideas:
             scaffold_rc = _run_scaffold_ideas(

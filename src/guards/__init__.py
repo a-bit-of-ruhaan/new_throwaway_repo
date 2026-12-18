@@ -16,6 +16,7 @@ from src.guards.secret_scanner import (
     scan_files,
     scan_text,
 )
+from src.guards.repository_lock import RepositoryLock, repository_lock
 
 __all__ = [
     "BranchProtectionError",
@@ -25,6 +26,7 @@ __all__ = [
     "PushGateError",
     "SecretFinding",
     "SecretScanResult",
+    "RepositoryLock",
     "UsageSnapshot",
     "build_feature_branch_name",
     "has_secrets",
@@ -33,4 +35,5 @@ __all__ = [
     "scan_text",
     "validate_branch_name",
     "verify_push_gate",
+    "repository_lock",
 ]

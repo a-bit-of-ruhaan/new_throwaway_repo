@@ -148,6 +148,59 @@ class BudgetGuard:
         """Return True if another PR can be opened under today's budget."""
         return self.prs_opened < self.max_prs
 
+    def reserve_pr(self, count: int = 1) -> bool:
+        """Atomically reserve PR quota with a conditional SQLite update."""
+        if count < 0:
+            raise ValueError("count must be non-negative.")
+        if count == 0:
+            return True
+        target_date = self._today_utc()
+        conn, should_close = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            self._ensure_today_row(conn, target_date)
+            row = conn.execute(
+                "SELECT prs_opened FROM daily_usage WHERE usage_date = ?",
+                (target_date,),
+            ).fetchone()
+            used = int(row[0]) if row else 0
+            if used + count > self.max_prs:
+                conn.rollback()
+                return False
+            conn.execute(
+                "UPDATE daily_usage SET prs_opened = prs_opened + ? WHERE usage_date = ?",
+                (count, target_date),
+            )
+            conn.commit()
+            return True
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            if should_close:
+                conn.close()
+
+    def release_pr_reservation(self, count: int = 1) -> None:
+        """Release an unused or rolled-back PR reservation."""
+        if count < 0:
+            raise ValueError("count must be non-negative.")
+        target_date = self._today_utc()
+        conn, should_close = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                UPDATE daily_usage
+                SET prs_opened = MAX(0, prs_opened - ?)
+                WHERE usage_date = ?
+                """,
+                (count, target_date),
+            )
+            conn.commit()
+        finally:
+            if should_close:
+                conn.close()
+
     def record_pr(self, count: int = 1) -> None:
         """Record newly created pull requests."""
         if count < 0:
