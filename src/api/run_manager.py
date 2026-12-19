@@ -8,7 +8,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -283,8 +283,15 @@ class ActiveRunSession:
 class RunManager:
     """Single-flight background executor (`MAX_CONCURRENT_REPOSITORIES=1`) for control plane runs."""
 
-    def __init__(self, store: ControlPlaneStore) -> None:
+    def __init__(
+        self,
+        store: ControlPlaneStore,
+        docker_probe: Callable[[], tuple[bool, str | None]] | None = None,
+    ) -> None:
         self.store: ControlPlaneStore = store
+        self._docker_probe: Callable[[], tuple[bool, str | None]] = docker_probe or (
+            lambda: (DockerSandboxRunner().health_check(), None)
+        )
         self._lock = threading.Lock()
         self._active_session: ActiveRunSession | None = None
         self._sessions: dict[str, ActiveRunSession] = {}
@@ -318,10 +325,11 @@ class RunManager:
 
         # Fail-closed Docker check before non-inspect runs
         if not req.inspect_only:
-            docker_ok = DockerSandboxRunner().health_check()
+            docker_ok, docker_err = self._docker_probe()
             if not docker_ok:
                 raise RuntimeError(
-                    "Docker daemon is offline (fail-closed). Start Docker Desktop or enable --inspect-only."
+                    docker_err
+                    or "Docker daemon is offline (fail-closed). Start Docker Desktop or enable --inspect-only."
                 )
 
         if settings.github_token is None or not settings.github_token.get_secret_value().strip():
