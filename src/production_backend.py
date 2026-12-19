@@ -20,7 +20,7 @@ from src.agent.resilience import (
     WorkspaceHealer,
     retry_with_backoff,
 )
-from src.api.app import app, create_app
+from src.api.app import create_app
 from src.api.state_store import ControlPlaneStore
 from src.config import Settings
 from src.github_tools.preflight import check_repo_permissions
@@ -156,6 +156,15 @@ def main(argv: list[str] | None = None) -> int:
 
     build_cli_parser().print_help()
     return 0
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily resolve `app` so facade imports perform no filesystem side effects."""
+    if name == "app":
+        from src.api import app as app_module
+
+        return app_module.app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":
