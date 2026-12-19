@@ -405,6 +405,9 @@ def test_gemini_backup_keys_redaction_and_failover(
     assert tokens > 0
     assert llm._active_idx == 1
 
+    # 504 DEADLINE_EXCEEDED must also trigger failover to the next backup key
+    assert llm._is_failover_error(RuntimeError("504 DEADLINE_EXCEEDED: Deadline expired")) is True
+
 
 def test_github_account_repo_discovery_and_workflow_schedule_update(
     tmp_path: Path,

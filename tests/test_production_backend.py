@@ -519,3 +519,25 @@ def test_bounded_ci_polling_concurrency_and_spa_serving(
         api_404 = tc.get("/api/does-not-exist")
         assert api_404.status_code == 404
 
+
+def test_importing_api_and_facade_has_no_disk_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing src.api.app and src.production_backend must not create data/agent_state.db at import time."""
+    import importlib
+    import src.api
+    import src.api.app
+    import src.production_backend
+
+    empty_ro_root = tmp_path / "empty_cwd"
+    empty_ro_root.mkdir()
+    monkeypatch.chdir(empty_ro_root)
+    monkeypatch.delenv("STATE_DB_PATH", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    importlib.reload(src.api.app)
+    importlib.reload(src.api)
+    importlib.reload(src.production_backend)
+    assert not (empty_ro_root / "data").exists()
+

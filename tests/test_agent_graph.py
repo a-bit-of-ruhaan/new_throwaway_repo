@@ -501,8 +501,8 @@ def test_gemini_llm_client_omits_temperature_and_tracks_tokens(
 
     assert "temperature" not in captured_init
     assert captured_init["model"] == "gemini-4-hydrogen"
-    assert captured_init["timeout"] == 60
-    assert captured_init["max_retries"] == 2
+    assert captured_init["timeout"] == 120
+    assert captured_init["max_retries"] == 1
 
     parsed, tokens = client.invoke_structured("sys", "usr", MaintenancePlan, estimated_tokens=100)
     assert parsed.should_act is False

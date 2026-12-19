@@ -31,6 +31,11 @@ _FAILOVER_MARKERS: tuple[str, ...] = (
     "unauthenticated",
     "service_unavailable",
     "503",
+    "504",
+    "deadline_exceeded",
+    "deadline exceeded",
+    "timed out",
+    "timeout",
 )
 
 
@@ -81,8 +86,8 @@ class GeminiLLMClient:
                     ChatGoogleGenerativeAI(
                         model=model,
                         google_api_key=key_val,
-                        timeout=60,
-                        max_retries=2,
+                        timeout=120,
+                        max_retries=1,
                     ),
                 )
             )
