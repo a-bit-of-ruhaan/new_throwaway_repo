@@ -112,7 +112,7 @@ def test_github_workflows_exist_and_parse_cleanly() -> None:
     # PyYAML parses unquoted `on:` as boolean True unless quoted; handle both keys cleanly
     cron_on = cron_doc.get("on", cron_doc.get(True))
     assert cron_doc["name"] == "Autonomous Repo Maintainer"
-    assert cron_on["schedule"] == [{"cron": "0 3 * * *"}]
+    assert cron_on["schedule"] == [{"cron": "30 6 * * *"}]
     assert "workflow_dispatch" in cron_on
     assert cron_on["workflow_dispatch"]["inputs"]["dry_run"]["default"] is True
     assert cron_doc["concurrency"]["group"] == "repo-maintainer-agent"
@@ -124,10 +124,15 @@ def test_github_workflows_exist_and_parse_cleanly() -> None:
     }
 
     maintain_job = cron_doc["jobs"]["maintain"]
-    run_step = maintain_job["steps"][-1]
+    run_step = next(
+        s for s in maintain_job["steps"] if s.get("name") == "Run Autonomous Repo Maintainer"
+    )
     env = run_step["env"]
     assert env["GEMINI_API_KEY"] == "${{ secrets.GEMINI_API_KEY }}"
-    assert env["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert env["GITHUB_TOKEN"] in {
+        "${{ github.token }}",
+        "${{ secrets.AGENT_GITHUB_TOKEN || github.token }}",
+    }
     assert env["DISCORD_WEBHOOK_URL"] == "${{ secrets.DISCORD_WEBHOOK_URL }}"
     assert env["OPTED_IN_REPOS"] == "${{ vars.OPTED_IN_REPOS }}"
 
@@ -168,6 +173,8 @@ def test_cli_test_notify_and_summary_file_flags(
             github_token="ghp_test_token_1234567890abcdef123456",
             gemini_api_key="AIzaSyDummyKeyValue123456789012345",
             github_opted_in_repos=["acme/demo"],
+            workspace_dir=tmp_path / "workspaces",
+            state_db_path=tmp_path / "agent_state.db",
         ),
     )
     monkeypatch.setattr(

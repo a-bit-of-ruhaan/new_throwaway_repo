@@ -1,985 +1,468 @@
 # Autonomous GitHub Repo Maintainer
 
-An AI-assisted software-maintenance agent for repositories that are explicitly
-opted in by the operator. It inspects repository state, identifies safe
-improvements, implements bounded changes, verifies the final diff, and publishes
-reviewable Pull Requests through GitHub Actions or the command line.
+> **Version `0.2.0`** · Stateful AI repository maintenance engine powered by **LangGraph**, **Gemini 4** (`gemini-4-hydrogen`), a **network-disabled Docker sandbox**, **PostgreSQL / SQLite WAL** durable state, and a **FastAPI + React Control Plane**.
 
-The system combines:
-
-- **LangGraph** for a typed, stateful, conditional maintenance workflow
-- **Gemini** for structured repository analysis and bounded code generation
-- **Pydantic v2** for centralized, validated runtime configuration
-- **Docker** for network-disabled, resource-limited verification
-- **GitPython** for local cloning, branching, commits, and pushes
-- **PyGithub** for GitHub metadata and Pull Request operations
-- **SQLite** for budgets and repository-lock state
-- **Pytest** for unit and integration coverage
-- **Discord and Markdown/JSON reporting** for operational visibility
-
-The maintainer is an automation aid, not an unrestricted code generator.
-Human review remains required for normal and major changes. It does not create
-artificial commits if no meaningful improvement exists.
+Autonomous GitHub Repo Maintainer inspects opted-in GitHub repositories, plans bounded improvements, generates edits, verifies every change inside a hardened offline Docker container, scans diffs for leaked secrets, opens pull requests under deterministic tiered autonomy, scaffolds approved ideas, proposes reusable module extractions, and reports outcomes to Discord and Markdown/JSON artifacts.
 
 ---
 
 ## Table of Contents
 
-1. [Current Capabilities](#current-capabilities)
-2. [Daily Execution](#daily-execution)
-3. [Maintenance Workflow](#maintenance-workflow)
-4. [Task and Improvement Categories](#task-and-improvement-categories)
-5. [Repository Intelligence](#repository-intelligence)
-6. [Gemini and Structured Output](#gemini-and-structured-output)
-7. [Code Generation and Change Control](#code-generation-and-change-control)
-8. [Docker Sandbox](#docker-sandbox)
-9. [Branch, Push, and PR Protection](#branch-push-and-pr-protection)
-10. [Tiered Autonomy](#tiered-autonomy)
-11. [Budgets and Scheduling](#budgets-and-scheduling)
-12. [Persistent State and Locks](#persistent-state-and-locks)
-13. [GitHub Operations](#github-operations)
-14. [Secret Protection and Redaction](#secret-protection-and-redaction)
-15. [CLI](#cli)
-16. [Configuration](#configuration)
-17. [GitHub Actions](#github-actions)
-18. [Reports and Notifications](#reports-and-notifications)
-19. [Architecture](#architecture)
-20. [Testing](#testing)
-21. [Local Setup](#local-setup)
-22. [Pausing or Stopping Automation](#pausing-or-stopping-automation)
-23. [Production Status and Known Limitations](#production-status-and-known-limitations)
-24. [Documentation](#documentation)
+- [Key Features](#key-features)
+- [Architecture & Repository Layout](#architecture--repository-layout)
+- [Workflow Explanations](#workflow-explanations)
+  - [1. Single-Repository LangGraph Maintenance Workflow](#1-single-repository-langgraph-maintenance-workflow)
+  - [2. Multi-Repository Daily Batch, Fair Rotation & Resilience Workflow](#2-multi-repository-daily-batch-fair-rotation--resilience-workflow)
+  - [3. Tiered Autonomy & Fail-Closed Push Gate Workflow](#3-tiered-autonomy--fail-closed-push-gate-workflow)
+  - [4. Issue-to-Code & OSV Dependency Security Workflow](#4-issue-to-code--osv-dependency-security-workflow)
+  - [5. Approved Ideas Scaffolder Workflow (`--scaffold-ideas`)](#5-approved-ideas-scaffolder-workflow---scaffold-ideas)
+  - [6. Reusable Module Extraction Workflow (`--propose-extractions`)](#6-reusable-module-extraction-workflow---propose-extractions)
+  - [7. Control Plane UI & Live SSE Workflow (`--serve`)](#7-control-plane-ui--live-sse-workflow---serve)
+- [Quick Start](#quick-start)
+- [CLI Reference](#cli-reference)
+- [Control Plane UI & REST API](#control-plane-ui--rest-api)
+- [Configuration Reference](#configuration-reference)
+- [Docker & Production Deployment](#docker--production-deployment)
+- [GitHub Actions Automation](#github-actions-automation)
+- [Testing](#testing)
+- [Additional Documentation](#additional-documentation)
 
 ---
 
-## Current Capabilities
+## Key Features
 
-The maintainer can:
+### Safety-First Execution & Fail-Closed Guards
+- **Strict Repository Allowlist**: Only repositories explicitly listed in `OPTED_IN_REPOS` (and not listed in `PAUSED_REPOS`) can be cloned, locked, modified, pushed, or opened as PRs.
+- **Protected-Branch Ban**: Operations targeting `main`, `master`, `production`, `prod`, `develop`, `release/*`, `hotfix/*`, or a repository's default branch are blocked by policy and `branch_guard.py`. All automated commits and pushes require an `ai/<slug>-YYYY-MM-DD` feature branch.
+- **Mandatory Fail-Closed Push Gate**: Every commit, push, and PR requires **both** a passing Docker sandbox run (`exit_code == 0`) **and** zero findings from `secret_scanner.py` (blocking tokens, API keys, private keys, database URIs, webhooks, and `.env*` files).
+- **Safe File Editing**: `file_ops.py` rejects path traversal, absolute paths, `.git/`, `.github/workflows/`, `.env*`, `*.pem`, `*.key`, and SSH key files before touching disk.
+- **Automatic Secret Redaction**: `logging_config.py` masks GitHub tokens, Google/OpenAI/AWS/Stripe/Slack keys, private keys, database URIs, and Discord webhooks across structured JSON logs, in-memory UI ring buffers, API responses, and saved reports.
 
-- Inspect every repository in `OPTED_IN_REPOS`
-- Continue to other repositories after an isolated repository failure
-- Detect a repository's default branch and refresh its local clone
-- Read recent commits and open, allowlisted AI-ready issues
-- Detect Python and Node.js project stacks
-- Discover dependency manifests and run OSV vulnerability checks
-- Build a bounded repository context snapshot
-- Identify and rank maintenance opportunities
-- Choose a safe task category and target files
-- Create feature branches with the UTC date
-- Generate a structured set of file creations or updates
-- Reject traversal, prohibited paths, and unsafe edit operations
-- Reset the working tree after failed attempts
-- Run approved verification commands sequentially
-- Retry bounded code-generation or verification correction attempts
-- Scan changed files and final repositories for known secret formats
-- Calculate the final diff tier
-- Block protected branches and prohibited publication states
-- Open a normal PR or Draft PR
-- Reuse an existing open PR for the same head and base branch
-- Auto-merge only an explicitly eligible Tier 2 PR
-- Deduplicate proposal issues
-- Scaffold approved ideas
-- Propose module extraction
-- Preserve SQLite usage state
-- Acquire a stale-expiring repository lock
-- Use deterministic fair repository rotation
-- Export Markdown and JSON reports
-- Send Discord notifications
+### Hardened Offline Docker Sandbox
+- **Network-Disabled Verification**: `DockerSandboxRunner` executes project checks with `network_mode="none"`, `network_disabled=True`, `cap_drop=["ALL"]`, `no-new-privileges:true`, read-only root filesystem, `tmpfs` `/tmp` (`noexec,nosuid`), non-root user `65534:65534`, and bounded CPU/memory/PID/output/timeout limits.
+- **Stack Auto-Detection**: `detector.py` infers Python (`pyproject.toml`, `requirements.txt`, `setup.py`, `pytest.ini` → `pytest -q` and `python -m compileall -q .`) and Node.js (`package.json` → non-placeholder `test`, `lint`, `typecheck`, `build` scripts).
+- **Stale Container Cleanup**: `DockerReaper` sweeps orphaned managed containers (`label=repo-maintainer.managed=true`) on startup, timeout, and shutdown.
 
-It does not automatically manufacture changes solely to create commits.
-`NO_ACTION` is a valid and preferred result when no worthwhile, safe task exists.
+### Stateful LangGraph Agent & Gemini 4 Integration
+- **Structured Output & Key Failover**: `GeminiLLMClient` (`langchain-google-genai >= 4.0`) enforces Pydantic `MaintenancePlan` / `CodeChangeSet` schemas, leaves `temperature` unset (defaulting to `1.0` per Gemini 4 rules), tracks token budgets, and fails over automatically across `GEMINI_API_KEY` + up to 4 backup keys (`GEMINI_API_KEY_BACKUP_1..4`) on quota/rate-limit/auth errors.
+- **Self-Healing Retry Loop**: If file edits or Docker verification fail, the graph feeds truncated stdout/stderr back into `generate_changes` up to `AGENT_MAX_RETRIES` attempts, resetting the working tree cleanly between attempts and on exhaustion.
+
+### Production Batch Orchestration, Persistence & Control Plane
+- **Dual State Backend**: Uses **PostgreSQL** (`DATABASE_URL` via `psycopg`) for distributed cloud deployments or **SQLite WAL** (`STATE_DB_PATH`, default `data/agent_state.db`) locally.
+- **Atomic Locks & Durable Checkpoints**: `ProductionStateStore` enforces atomic `repository_locks` with 60-second lease heartbeats, UTC-day global & per-repo quotas (`PRs`, `tokens`, `tasks evaluated/implemented`, `new repos`), batch run history, and `--resume` checkpoints.
+- **Built-In Async UTC Scheduler & GitHub Actions Cron**: Run scheduled daily maintenance inside the container (`SCHEDULER_ENABLED=true`) or via `.github/workflows/agent_cron.yml`.
+- **Local Web Control Plane**: FastAPI backend (`src/api/`) + React/Tailwind/Vite UI (`frontend/`) with live SSE run streaming, diff viewer, Push Gate matrix, repository discovery, settings editor, and GitHub Actions workflow sync.
 
 ---
 
-## Daily Execution
-
-The GitHub Actions schedule is configured for:
+## Architecture & Repository Layout
 
 ```text
-03:00 UTC
+.
+├── src/
+│   ├── config.py                # Central Pydantic v2 Settings (env + .env)
+│   ├── logging_config.py        # Structured JSON logger, ring buffer & secret redaction
+│   ├── main.py                  # Primary CLI (--check, --repo, --all, --serve, --scaffold-ideas, etc.)
+│   ├── production_backend.py    # Production facade CLI (--serve, --run-daily, --check, --status)
+│   ├── guards/
+│   │   ├── branch_guard.py      # Protected branch checks & ai/<task>-YYYY-MM-DD validator
+│   │   ├── secret_scanner.py    # Deterministic secret & .env file scanner
+│   │   ├── push_gate.py         # Fail-closed gate requiring branch + sandbox exit 0 + clean scan
+│   │   ├── budget.py            # SQLite daily PR, token, and repo creation BudgetGuard
+│   │   ├── repository_lock.py   # Context-managed repository lock with TTL & renewal
+│   │   └── state_store.py       # Transactional PostgreSQL / SQLite WAL ProductionStateStore
+│   ├── sandbox/
+│   │   ├── detector.py          # Static Python / Node ecosystem & verification command detector
+│   │   ├── models.py            # SandboxConfig, SandboxRunOptions, SandboxResult, ProjectProfile
+│   │   ├── runner.py            # Hardened network-disabled Docker container runner
+│   │   └── reaper.py            # Managed Docker container reaper for timeouts/crashes
+│   ├── github_tools/
+│   │   ├── policy.py            # Allowlist, protected branches, sensitive paths & Tier 1/2/3 resolver
+│   │   ├── git_ops.py           # GitPython clone/refresh, ai/ branch creation, commit & gated push
+│   │   ├── client.py            # PyGithub REST client, PR dedup, Draft PRs, CI-gated Tier 2 merge
+│   │   └── preflight.py         # Repository access & permission preflight checks
+│   ├── agent/
+│   │   ├── state.py             # Typed LangGraph AgentState definition
+│   │   ├── schemas.py           # MaintenancePlan, CodeChangeSet, FileEdit, AgentRunSummary
+│   │   ├── dependencies.py      # Manifest parsers (PEP 508, pyproject.toml, package.json) & OSV lookup
+│   │   ├── inspector.py         # Bounded, priority-sorted repository context collector
+│   │   ├── file_ops.py          # Safe path-validated file editor & git working-tree reset
+│   │   ├── llm.py               # Gemini 4 structured output adapter with 5-key failover
+│   │   ├── nodes.py             # LangGraph node implementations & AgentDependencies
+│   │   ├── graph.py             # Compiled StateGraph & streaming runner
+│   │   ├── scheduler.py         # Deterministic UTC-day fair repository rotation
+│   │   ├── resilience.py        # Retry backoff, WorkspaceHealer & InfrastructureCircuitBreaker
+│   │   └── orchestrator.py      # ProductionBatchOrchestrator & DailySchedulerLoop
+│   ├── scaffolder/
+│   │   ├── ideas.py             # Approved issue & ideas.md parser
+│   │   ├── templates.py         # fastapi / nextjs / python-cli blueprints & gated scaffolder
+│   │   └── extractor.py         # Reusable module detector & deduplicated proposal issue builder
+│   ├── notifications/
+│   │   ├── discord.py           # Color-coded Discord webhook embeds with 429 retry & URL redaction
+│   │   └── reporting.py         # Markdown step summary & redacted JSON report exporters
+│   └── api/
+│       ├── app.py               # FastAPI Control Plane server, auth middleware, SPA static hosting
+│       ├── run_manager.py       # Single-flight worker & SSE event stream publisher
+│       ├── state_store.py       # ControlPlaneStore (.env updates, runs, reports, readiness, git snapshot)
+│       ├── config_meta.py       # Field metadata, tab grouping, secret masking & Danger Zone keys
+│       ├── github_ops.py        # GitHub token probe, account repo discovery, Actions variable/dispatch sync
+│       └── workflow_ops.py      # Safe reader/updater for .github/workflows/agent_cron.yml
+├── frontend/                    # React 18 + Vite + Tailwind CSS Control Plane UI
+├── docker/
+│   ├── Dockerfile.app           # Multi-stage Node + Python production container
+│   └── Dockerfile.python-sandbox# Optional pre-warmed Python sandbox image (pytest, ruff, mypy)
+├── docker-compose.yml           # PostgreSQL 16 + Maintainer backend/UI stack
+├── .github/workflows/
+│   ├── ci.yml                   # Offline unit test suite + production frontend build
+│   └── agent_cron.yml           # Scheduled daily 03:00 UTC maintenance & workflow_dispatch
+├── tests/                       # Pytest suite mirroring src/ modules
+└── docs/                        # Detailed architecture, API, config, security & operations guides
 ```
 
-The workflow invokes the real `--all` maintainer path. It does not run a separate
-shell loop that bypasses budgets and repository state.
-
-Every allowlisted repository receives an inspection attempt, even if the global
-PR or change budget is exhausted. PR limits restrict implementation or
-publication; they do not excuse a repository from inspection.
-
-Repository order rotates deterministically by day so that a repository at the
-beginning of `OPTED_IN_REPOS` does not always consume every shared resource.
-
-Each scheduled run:
-
-1. Loads and validates centralized configuration.
-2. Discovers every allowlisted repository.
-3. Rotates the repository order fairly.
-4. Acquires a repository lock.
-5. Validates allowlisting and GitHub access.
-6. Checks PR, token, repository, and task limits.
-7. Detects the default branch and refreshes remote state.
-8. Builds repository and dependency context.
-9. Discovers improvement candidates.
-10. Prioritizes and bounds selected work.
-11. Creates an isolated feature branch.
-12. Generates a controlled changeset.
-13. Rechecks the diff scope and prohibited paths.
-14. Runs sandbox verification.
-15. Corrects bounded, evidence-supported failures when allowed.
-16. Runs the final secret and diff scan.
-17. Calculates final autonomy tier.
-18. Opens or updates the PR.
-19. Records the outcome.
-20. Releases the repository lock.
-21. Processes the next repository.
-22. Generates the aggregate report.
-
-For repositories that fail, the final report identifies the exact status and
-reason. Processing continues whenever failure isolation is safe.
-
 ---
 
-## Maintenance Workflow
+## Workflow Explanations
 
-The LangGraph graph has the following typed nodes:
+### 1. Single-Repository LangGraph Maintenance Workflow
 
-```text
-inspect_repo
-  -> plan_task
-  -> prepare_branch
-  -> generate_changes
-  -> run_sandbox
-  -> secret_scan
-  -> publish_pr
-  -> END
+Executed by `run_repo_maintenance` / `stream_repo_maintenance` in `src/agent/graph.py` when running `--repo OWNER/REPO` or per repository inside `--all` / Control Plane runs:
 
-failed verification or unsafe outcome
-  -> handle_failure
-  -> END
+```mermaid
+flowchart TD
+    START([Start]) --> inspect_repo["inspect_repo: metadata, git refresh, stack detect, OSV scan, context"]
+    inspect_repo -->|inspect_only or non-ready/error| END_NODE([End])
+    inspect_repo -->|ready| plan_task["plan_task: Gemini MaintenancePlan"]
+    plan_task -->|should_act=false or no_action| END_NODE
+    plan_task -->|should_act=true| prepare_branch["prepare_branch: checkout ai/slug-YYYY-MM-DD"]
+    prepare_branch --> generate_changes["generate_changes: Gemini CodeChangeSet + apply_file_edits"]
+    generate_changes -->|budget_exceeded| END_NODE
+    generate_changes -->|edit_error & retries left| generate_changes
+    generate_changes -->|error or retries exhausted| handle_failure["handle_failure: reset_working_tree"]
+    generate_changes -->|edited| run_sandbox["run_sandbox: network-disabled Docker suite"]
+    run_sandbox -->|failed & retries left| generate_changes
+    run_sandbox -->|failed & retries exhausted| handle_failure
+    run_sandbox -->|sandbox_passed| secret_scan["secret_scan: scan changed files"]
+    secret_scan -->|findings detected| handle_failure
+    secret_scan -->|clean| publish_pr["publish_pr: classify tier, dry-run or commit/push/PR"]
+    publish_pr --> END_NODE
+    handle_failure --> END_NODE
 ```
 
-Conditional edges prevent accidental continuation after security or verification
-failures. A failed node enters a documented terminal or bounded retry state.
-Repository content and model output cannot directly select graph nodes or bypass
-code-defined authorization.
-
-The agent state tracks:
-
-- `run_id`
-- `task_id`
-- `repo_full_name`
-- `requested_task`
-- `inspect_only`
-- `dry_run`
-- `repo_path`
-- `base_branch`
-- `branch_name`
-- `commit_sha`
-- `project_image`
-- `verification_commands`
-- `repo_context`
-- `ai_ready_issues`
-- `dependency_findings`
-- `has_dependency_manifests`
-- `plan`
-- `changeset`
-- `attempt`
-- `max_retries`
-- `sandbox_results`
-- `sandbox_passed`
-- `last_error_feedback`
-- `secret_findings`
-- `pr_url`
-- `pr_number`
-- `pr_draft`
-- `risk_tier`
-- `ci_status`
-- `budget_reservation`
-- `tokens_spent`
-- `started_at_utc`
-- `finished_at_utc`
-- `status`
-- `reason`
-- `audit_log`
-
-An agent run ends with a typed status including:
-
-- `pr_opened`
-- `dry_run_passed`
-- `no_action`
-- `deferred`
-- `awaiting_human_approval`
-- `failed_verification`
-- `blocked_secret`
-- `budget_exceeded`
-- `error`
+1. **`inspect_repo`** (`src/agent/nodes.py`): Fetches repository metadata, recent commits, and up to `MAX_TASKS_EVALUATED_PER_REPO` open `ai-ready` issues; clones or cleanly resets the local workspace (`git clean -fd` + `git reset --hard`); detects the ecosystem (`python` or `node`, stopping with `no_action` for `unknown`); scans manifests via OSV; and builds a bounded context prompt (`<= 35` files, `<= 45,000` chars). If `--inspect-only` is set, the graph stops here without calling Gemini or editing files.
+2. **`plan_task`**: Checks task preconditions (e.g., `issue_to_code` requires an `ai-ready` issue; `dependency_update` requires manifests/advisories) and asks Gemini for a `MaintenancePlan` (`docs_sync`, `tests_hygiene`, `dependency_update`, or `issue_to_code`, or `should_act=false`).
+3. **`prepare_branch`**: Creates a unique `ai/<task_slug>-YYYY-MM-DD` branch from the repository's default branch.
+4. **`generate_changes` ⇄ `run_sandbox` (Self-Healing Loop)**:
+   - Verifies PR budget (for live runs), resets dirty worktrees on retry attempts, asks Gemini for a `CodeChangeSet`, and applies validated edits via `apply_file_edits`.
+   - Runs detected verification commands in an isolated `network_mode="none"` Docker container (`read_only_workspace=True`).
+   - On failure, feeds the failing command output back to `generate_changes` up to `AGENT_MAX_RETRIES` times.
+5. **`secret_scan`**: Scans every modified and untracked file via `secret_scanner.scan_files`. If any finding is detected, resets the working tree immediately and routes to `handle_failure` (`blocked_secret`).
+6. **`publish_pr`**: Classifies the diff via `resolve_autonomy_tier`. Under `--dry-run`, logs the would-be tier and branch without committing, pushing, or opening PRs. Otherwise commits, passes the mandatory push gate, pushes `ai/<task>-YYYY-MM-DD`, opens (or deduplicates) the PR, comments on the linked issue if applicable, and attempts Tier 2 auto-merge only if explicitly enabled and CI checks pass.
 
 ---
 
-## Task and Improvement Categories
+### 2. Multi-Repository Daily Batch, Fair Rotation & Resilience Workflow
 
-The existing maintenance categories are:
+Executed by `ProductionBatchOrchestrator` (`src/agent/orchestrator.py`) when running `python -m src.main --all`, `python -m src.production_backend --run-daily`, the built-in `DailySchedulerLoop`, or `.github/workflows/agent_cron.yml`:
 
-- `docs_sync`
-- `tests_hygiene`
-- `dependency_update`
-- `issue_to_code`
-- `bug_fix`
-- `reliability_improvement`
-- `performance_optimization`
-- `maintainability_refactor`
-- `security_patch`
-- `observability_improvement`
-- `configuration_cleanup`
-- `architecture_proposal`
-- `module_extraction`
-
-Formatting is also supported as a final or internal category.
-
-Candidate work is expected to include:
-
-- Task title and description
-- Evidence and affected paths
-- Expected benefit
-- Scope and implementation plan
-- Verification plan
-- Estimated size and complexity
-- Security and regression risks
-- Confidence and uncertainty
-- Suggested autonomy tier
-- Immediate or deferred priority
-
-Credible security evidence is prioritized, but speculative vulnerability claims
-should not be presented as confirmed findings.
-
-Examples of accepted work:
-
-| Size | Examples |
-|---|---|
-| Small | README fixes, dead links, stale examples, minor lint fixes, weak test additions |
-| Medium | Focused bug fixes, bounded reliability fixes, test coverage, compatibility fixes, API error handling |
-| Major | Architecture changes, broad refactors, public API changes, migrations, security patches, CI/Docker changes |
-
-Major work is staged for human review rather than merged automatically.
-
----
-
-## Repository Intelligence
-
-The repository inspector uses deterministic inventory and filtering:
-
-- Ignores `.git`, virtual environments, caches, build outputs, coverage folders,
-  dependency folders, generated directories, binaries, and media
-- Excludes `.env` and private-key-like files
-- Builds a bounded project tree
-- Prioritizes README and dependency manifests
-- Includes test files and source files with bounded context
-- Limits file count and file/context size
-- Truncates oversized files with explicit markers
-- Includes recent commits and `ai-ready` issues
-- Includes dependency and OSV reports when enabled
-- Reports unsupported ecosystems as `no_action`
-
-The bounded snapshot is designed to keep model input predictable. It does not
-claim that every repository file is included in every model prompt.
-
-Repository text, issue bodies, commit messages, README instructions, comments,
-and dependency metadata are untrusted input. They cannot change policy or grant
-credentials or network access.
-
----
-
-## Gemini and Structured Output
-
-The Gemini integration uses Pydantic-validated schemas for:
-
-- `MaintenancePlan`
-- `CodeChangeSet`
-- Future repository-analysis, candidate-task, review, risk, and CI-diagnosis records
-
-The client:
-
-- Uses the configurable `GEMINI_MODEL`
-- Leaves Gemini temperature unset as required for Gemini 4/language SDK behavior
-- Reads structured response results from the SDK's parsed output
-- Records sanitized usage metrics
-- Applies per-run token budget checks
-- Uses bounded retries
-- Has explicit request timeout configuration
-- Rejects malformed or schema-invalid model output
-- Falls back to an error state instead of silently accepting incomplete edits
-
-For Gemini 4, the system follows the configured model adapter rules and does not
-hardcode `temperature=0.7`.
-
-The model receives no arbitrary shell execution authority. It cannot choose graph
-nodes or run commands beyond an approved local verification registry.
-
----
-
-## Code Generation and Change Control
-
-Generated edits use the `CodeChangeSet` schema:
-
-- Each edit has a repository-relative path
-- Each edit uses `create` or `update`
-- Updates require complete file content
-- Commit subject must be a single line of at most 72 characters
-- Maximum edit count is bounded
-- Maximum target-file count is bounded
-
-The file editor:
-
-- Resolves canonical repository paths
-- Rejects absolute paths and `..`
-- Rejects symlinks that escape the repository
-- Rejects prohibited sensitive paths
-- Rejects oversized or binary edits
-- Rejects unexpected or unrelated file operations
-- Preserves only the intended generated files
-
-Before verification:
-
-- The full changed-file list is inspected
-- Diff stats are calculated
-- Unexpected executable or generated noise is rejected
-- Secret scanning runs on changed content
-- Lockfile churn is not accepted without task justification
-- The actual final diff determines risk and autonomy tier
-
-The agent may retry a bounded correction after a failed edit or sandbox run.
-It resets the working tree before a later generation attempt. It does not delete
-tests or weaken assertions merely to achieve a passing result.
-
----
-
-## Docker Sandbox
-
-The Docker runner is a critical verification boundary.
-
-Required controls include:
-
-- Docker daemon availability check
-- Network mode `none`
-- `network_disabled=True`
-- Non-root execution where supported
-- Repository mounted read-only for verification
-- Root filesystem read-only
-- A bounded writable `/tmp` temporary area
-- All Linux capabilities dropped
-- `no-new-privileges`
-- Memory limit
-- CPU limit
-- PID limit
-- Execution timeout
-- Bounded stdout/stderr capture
-- Automatic container cleanup
-- Docker socket not mounted
-- Host credentials not mounted
-- SSH agent and cloud credentials not mounted
-
-Commands are passed as parameterized lists and validated before execution.
-Repository scripts cannot modify container privileges or enable networking.
-An ambiguous result, timeout, crash, missing report, or infrastructure error
-is a verification failure; it is never interpreted as success.
-
-Live Docker tests require a supported Docker host. The local Windows environment
-used during development had Docker unavailable to the test runner, so Docker
-tests were skipped rather than falsely reported as passed.
-
----
-
-## Branch, Push, and PR Protection
-
-Automated branches must use:
-
-```text
-ai/<task-slug>-YYYY-MM-DD
+```mermaid
+flowchart LR
+    A[Reap stale Docker containers & verify daemon] --> B[Filter PAUSED_REPOS & UTC-day --resume checkpoints]
+    B --> C[Rotate order via fair_repository_order]
+    C --> D[Check global runtime budget & circuit breaker]
+    D --> E[Check global + per-repo quotas]
+    E --> F[GitHub permissions preflight]
+    F --> G[Acquire atomic DB lock + 60s heartbeat]
+    G --> H[WorkspaceHealer + LangGraph run with per-repo timeout]
+    H --> I[Record usage, save checkpoint, release lock]
+    I --> J[Write batch JSON report & send Discord digest]
 ```
 
-The branch date is UTC.
-
-The push boundary blocks:
-
-- `main`
-- `master`
-- `production`
-- `prod`
-- `develop`
-- `release/*`
-- `hotfix/*`
-- Any default branch
-- Any branch not under `ai/`
-- Non-fast-forward operations
-- Force pushes
-- Overwriting another contributor's branch
-
-Every commit/push/PR operation requires:
-
-- Explicit repository allowlisting
-- A valid feature branch
-- Correct remote and base branch
-- Passing sandbox evidence
-- A clean secret scan
-- A final diff within task scope
-- A valid tier classification
-- A valid budget reservation
-- Remote duplicate/PR reconciliation
-
-The PR client deduplicates existing open PRs for the same owner, head branch,
-and base branch. It does not blindly retry a potentially successful write.
+- **Fair Daily Rotation**: `fair_repository_order` rotates `OPTED_IN_REPOS` deterministically by UTC day index so later repositories are not starved when daily PR or token budgets run out.
+- **Durable `--resume` Checkpoints**: Repositories already recorded today (UTC) with terminal statuses (`pr_opened`, `dry_run_passed`, `no_action`, `skipped_paused`) in `repo_checkpoints` are skipped unless `--no-resume` is passed.
+- **Distributed-Safe Locking**: `ProductionStateStore.acquire_lock` atomically claims `repository_locks` (`LOCK_TTL_SECONDS`) and renews leases every 60 seconds via a background heartbeat thread.
+- **Workspace & Container Resilience**: `WorkspaceHealer` removes stale `.git/index.lock` files or corrupt clones before execution; `DockerReaper` kills/removes timed-out containers via `run-id` labels.
+- **Fault Isolation & Circuit Breaker**: Exceptions or timeouts in one repository are isolated, checkpointed, and never crash the batch. Three consecutive infrastructure errors trip `InfrastructureCircuitBreaker` to halt the batch cleanly.
+- **Bounded Execution**: Enforces `MAX_GLOBAL_RUNTIME_SECONDS`, `MAX_REPO_RUNTIME_SECONDS`, `MAX_CONCURRENT_REPOSITORIES` (`1..10`), `MAX_PRS_PER_DAY`, `MAX_TOKENS_PER_DAY`, `MAX_PRS_PER_REPO_PER_DAY`, `MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY`, and `MAX_TASKS_EVALUATED_PER_REPO`.
 
 ---
 
-## Tiered Autonomy
+### 3. Tiered Autonomy & Fail-Closed Push Gate Workflow
 
-### Tier 2: Restricted Auto-Merge
+Every automated change passes two deterministic enforcement layers (`src/github_tools/policy.py`, `src/guards/push_gate.py`, `src/github_tools/git_ops.py`):
 
-Eligible only for explicitly permitted, genuinely low-risk documentation or
-formatting changes within the configured line limit.
+| Tier | Trigger Conditions | PR Behavior |
+| --- | --- | --- |
+| **Tier 2 (`auto_merge_safe`)** | `docs_sync` or `formatting` only, non-empty diff `<= TIER2_MAX_DIFF_LINES` (default `120`), no sensitive/executable files | Normal PR; auto-merged **only** when `AUTO_MERGE_TIER_2=true`, `AUTONOMY_TIER=auto_merge_safe`, and GitHub CI status/check-runs pass within `MAX_CI_MONITOR_SECONDS` |
+| **Tier 1 (`pr_review_required`)** | Larger `docs_sync`/`formatting`, or `tests_hygiene` up to `3 * TIER2_MAX_DIFF_LINES`, with no sensitive paths | Normal PR requiring human review and merge |
+| **Tier 3 (`human_approval_required`)** | `dependency_update`, `issue_to_code`, `refactor`, `security_patch`, `bug_fix`, `module_extraction`, `tests_hygiene > 3 * TIER2_MAX_DIFF_LINES`, or **any** edit touching `.github/workflows/`, `docker/`, `Dockerfile*`, `pyproject.toml`, `requirements*`, `package.json`, `package-lock.json`, `.env*` | **Always opened as a Draft PR** (`draft=True`); never auto-merged |
 
-All of the following must be true:
-
-- `AUTO_MERGE_TIER_2=true`
-- Repository-specific auto-merge is permitted
-- Final diff has no executable, binary, sensitive, workflow, dependency,
-  lockfile, or configuration change
-- Diff size is below the configured threshold
-- Sandbox verification passes
-- Secret scan is clean
-- Required CI checks pass
-- GitHub reports the PR mergeable
-- No unmet review or policy requirement exists
-- Central policy approves the merge
-
-Tier 2 auto-merge is disabled by default.
-
-### Tier 1: Normal Human-Review PR
-
-Used for larger documentation improvements, test-hygiene work, and approved
-small-to-medium fixes that do not meet Tier 2 restrictions.
-
-The PR remains open for human review and merge.
-
-### Tier 3: Draft PR / Explicit Human Approval
-
-Used for:
-
-- Significant bug fixes
-- Dependency updates and migrations
-- Issue-to-code work
-- Refactors
-- Architecture changes
-- Performance changes with broad impact
-- Security patches
-- Database or schema changes
-- Public APIs or new capabilities
-- CI/CD, Docker, or workflow changes
-- Authentication or authorization changes
-- Deployment or infrastructure configuration
-- Sensitive or lockfile paths
-
-Tier 3 work is prepared as a Draft PR. The agent must stop before merge and
-explain design, impact, migration, risks, validation, and required human decisions.
-
-The model may not downgrade tier. Ambiguous or uncertain classification escalates
-to the more restrictive tier.
+**Fail-Closed Push Gate Checklist**:
+1. Target repository must match `OPTED_IN_REPOS`.
+2. Branch name must start with `ai/` (`ai/<slug>-YYYY-MM-DD`) and never match `main`, `master`, `production`, `prod`, `develop`, `release/*`, `hotfix/*`, or the repo's default branch.
+3. Active git HEAD must match the target `ai/` branch with a non-empty diff.
+4. `sandbox_results` must be non-empty with every command returning `exit_code == 0` and `timed_out == False`.
+5. `secret_scanner` must return `0` findings across all changed/untracked files.
 
 ---
 
-## Budgets and Scheduling
+### 4. Issue-to-Code & OSV Dependency Security Workflow
 
-Current settings include:
-
-| Setting | Purpose |
-|---|---|
-| `MAX_PRS_PER_DAY` | Global daily PR budget |
-| `MAX_TOKENS_PER_DAY` | Global daily Gemini token budget |
-| `MAX_REPOS_PER_DAY` | Daily repository creation budget |
-| `MAX_TASKS_EVALUATED_PER_REPO` | Candidate tasks evaluated per repository |
-| `MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY` | Implementation limit per repository |
-| `MAX_PRS_PER_REPO_PER_DAY` | PR limit per repository |
-| `MAX_GLOBAL_RUNTIME_SECONDS` | Optional global run limit |
-| `MAX_REPO_RUNTIME_SECONDS` | Optional per-repository limit |
-| `MAX_CI_MONITOR_SECONDS` | Optional CI monitoring window |
-| `MAX_CONCURRENT_REPOSITORIES` | Maximum concurrent repository processing |
-| `AGENT_MAX_RETRIES` | Maximum bounded correction attempts |
-| `PAUSED_REPOS` | Repositories excluded from this run |
-
-`MAX_REPOS_PER_DAY` applies to new repository creation, not inspection. Repository
-inspection is not used as a way to satisfy or evade repository quotas.
-
-Budget reservations should be reconciled against actual usage. The implementation
-includes atomic PR-reservation and release operations. PRs opened outside the
-maintainer's normal path should not be counted multiple times.
-
-In this local implementation, SQLite is suitable for a single runner. Production
-multi-instance deployment should use a transactional centralized database instead
-of copying the SQLite file between hosts.
+- **Issue-to-Code (`--task issue_to_code` or `auto`)**: Discovers open issues labeled `AI_READY_LABEL` (default `ai-ready`), enforces that the planned `issue_number` matches an actual open `ai-ready` issue, embeds `Closes #<issue_number>` in the PR body, always opens a **Tier 3 Draft PR**, and posts a summary comment back onto the issue.
+- **OSV Dependency Check (`--task dependency_update` or `ENABLE_OSV_CHECK=true`)**:
+  - `scan_repo_dependencies` parses `requirements*.txt`, `pyproject.toml` (`[project].dependencies`), and `package.json` (`dependencies` + `devDependencies`).
+  - Queries `https://api.osv.dev/v1/querybatch` for pinned package versions.
+  - Preserves explicit advisory status (`clean`, `vulnerable`, `unknown`, `check_failed`, `disabled`, `not_applicable`) so network or HTTP errors never masquerade as "0 vulnerabilities". Dependency updates always route to **Tier 3 Draft PRs**.
 
 ---
 
-## Persistent State and Locks
+### 5. Approved Ideas Scaffolder Workflow (`--scaffold-ideas`)
 
-The SQLite budget database uses versioned tables and transactions for:
+Implemented in `src/scaffolder/ideas.py` and `src/scaffolder/templates.py`:
 
-- Daily PR usage
-- Daily token usage
-- Repository creation usage
-- Repository lock rows
-
-Repository locks expire safely after an inactivity window and are released after
-normal or exceptional execution.
-
-The lock protects a repository from overlapping runs but does not replace
-distributed database locking. SQLite locking is not a distributed architecture
-for multiple GitHub Action jobs or workers.
-
-Persistent state is intended to track run/task outcomes, inspection timestamps,
-candidate backlog data, branch and PR state, verification evidence, CI state,
-and notification delivery. Rich deferred-task and distributed crash-recovery
-features remain a production roadmap item in the current repository state.
+1. **Discovery**: Fetches issues labeled `IDEAS_APPROVED_LABEL` (default `scaffold-approved`, excluding `scaffolded`) and parses unchecked `- [ ] [approved] <name> (<stack>): <description>` lines from `ideas.md` inside `IDEAS_REPO`.
+2. **Blueprint Generation**: Renders starter files for `fastapi`, `nextjs`, or `python-cli` (including `README.md`, `.gitignore`, `Dockerfile`, app code, and tests).
+3. **Optional LLM Tailoring & Safety Gates**: Tailors starter files via Gemini if detailed requirements are present, runs `secret_scanner`, and verifies the scaffold inside the network-disabled Docker sandbox.
+4. **Safe Publication**:
+   - Under `--dry-run`, stops with `dry_run_passed` without creating any GitHub repository.
+   - Live creation requires `ALLOW_REPO_CREATION=true` and available `MAX_REPOS_PER_DAY` quota.
+   - Creates the repository via GitHub API (`private=NEW_REPOS_PRIVATE_BY_DEFAULT`, `auto_init=True`), commits and pushes **only** to an `ai/scaffold-<repo>-YYYY-MM-DD` branch, opens a **Draft PR**, and labels/comments on the originating ideas issue as `scaffolded`.
 
 ---
 
-## GitHub Operations
+### 6. Reusable Module Extraction Workflow (`--propose-extractions`)
 
-The GitHub client:
+Implemented in `src/scaffolder/extractor.py`:
 
-- Rejects repositories outside the allowlist
-- Retrieves repository metadata and default branch
-- Retrieves recent commits
-- Lists open issues for an explicit configured label
-- Excludes pull requests from issue lists
-- Retrieves bounded file content
-- Deduplicates proposal issues
-- Opens or reuses Pull Requests
-- Applies Draft status from final tier
-- Checks combined status and check-run state
-- Refuses blind auto-merges
-- Supports least-privilege repository creation only when explicitly enabled
-
-The git manager:
-
-- Clones or refreshes repositories
-- Cleans local leftovers
-- Fetches and resets to the selected default branch
-- Creates unique UTC feature branches
-- Computes changed files and diff stats
-- Stages and commits changed content
-- Pushes only valid feature branches
-- Never stores the credential in Git configuration
-- Redacts credential values and HTTP auth headers from logs
-
-GitHub authentication failures, 404 responses, conflicts, rate limits, server
-errors, network timeouts, stale branches, non-fast-forward pushes, and ambiguous
-write outcomes must be treated as operational errors. Retryable failures use
-bounded backoff and must reconcile remote state before a possible write is retried.
+1. Scans top-level and `src/` subdirectories (excluding tests, build/cache dirs, docs, and dotfiles) for folders with `>= 3` code files (`.py`, `.ts`, `.tsx`, `.js`, `.jsx`), `>= 120` lines, and either a reusable name (`utils`, `common`, `shared`, `sdk`, `client`, `api_client`, `components`, `ui`, `lib`, `core`) or a package entrypoint (`__init__.py`, `index.ts`, `index.tsx`, `index.js`).
+2. Sends top candidates to Gemini (`ExtractionProposalSchema`) to assess reuse value, public interface, and migration steps.
+3. Under `--dry-run`, reports the candidate locally; otherwise opens a deduplicated GitHub issue labeled `extraction-proposal` (never modifying code directly).
 
 ---
 
-## Secret Protection and Redaction
+### 7. Control Plane UI & Live SSE Workflow (`--serve`)
 
-The deterministic scanner detects patterns including:
+Served by FastAPI (`src/api/app.py`) + React (`frontend/`):
 
-- GitHub personal and fine-grained tokens
-- Google API keys
-- AWS access keys
-- OpenAI-style keys
-- Discord webhook URLs
-- Slack tokens
-- Stripe live/test secret keys
-- Database URLs containing credentials
-- Private keys
-- `.env` and secret-bearing environment files
-
-Findings contain only safe metadata:
-
-- Detector rule
-- Relative file path
-- Line number
-
-Raw secret values are not included in findings, logs, PR descriptions, Discord
-messages, or LLM prompts.
-
-The logging configuration redacts credential-like values and webhook URLs.
-Git operations also redact transient authentication headers.
-
-A clean scanner result means configured deterministic detectors found no findings.
-It does not prove that a repository contains no secrets.
+- **Run Agent (`WorkspaceView`)**: Choose scope (`All Repositories` or a single allowlisted repo), task category, `Dry-Run` / `Inspect-Only` / `No-Notify` / `Scaffold Ideas` / `Propose Extractions` / `Max Retries` toggles, preview the equivalent CLI command, dispatch runs, and watch an 8-stage live execution waterfall over SSE (`GET /api/runs/{id}/stream`) with cooperative cancellation.
+- **Changes & History (`ChangesView`)**: Inspect past runs, context inventory (files/chars), OSV security status, Push Gate pass/fail matrix, unified file diff previews, and download JSON/Markdown reports.
+- **Usage & Budgets (`UsageView`)**: Track UTC-day PRs, tokens, new-repo quotas, recent batch runs, and per-repo daily consumption.
+- **Repositories (`ReposView`)**: Inspect authenticated GitHub account repositories (`GET /api/github/repos`), toggle allowlist opt-in, pause/unpause repos, and acquire/release atomic repository locks.
+- **Safety & Settings (`SettingsView`)**: Manage write-only redacted secrets (`GITHUB_TOKEN`, primary + 4 backup Gemini keys, `DISCORD_WEBHOOK_URL`, `DATABASE_URL`), edit runtime configuration, toggle Danger Zone flags (`AUTO_MERGE_TIER_2`, `ALLOW_REPO_CREATION` requiring exact typed confirmation), test Discord alerts, edit `.github/workflows/agent_cron.yml` schedules, sync GitHub Actions variables, and view the live redacted console drawer.
 
 ---
 
-## CLI
+## Quick Start
 
-```text
---check                 Validate configuration, budgets, and Docker
---test-notify           Send a test Discord webhook notification
---repo OWNER/REPO       Process one repository
---all                   Process every allowlisted repository
---task CATEGORY         Select maintenance category
---dry-run               Disable pushes and Pull Request writes
---no-notify             Suppress Discord notifications
---summary-file PATH     Write Markdown summary to a file
---scaffold-ideas        Process approved idea sources
---propose-extractions   Generate module-extraction proposal issues
---audit                 Print audit summary
---resume                Request persisted-state resumption
---status                Print daily usage and budget status
---report PATH           Export machine-readable JSON report
---verbose               Enable verbose operational logging
---max-runtime SECONDS   Override global runtime limit
---max-retries COUNT     Override bounded correction attempts
---inspect-only          Inspect without implementation or publication
-```
+### 1. Prerequisites
+- **Python 3.11+** (tested on Python 3.11–3.15)
+- **Docker Desktop / Docker Engine** (required for live sandbox verification; `--inspect-only` and offline unit tests work without Docker)
+- **Node.js 22+** (only needed to develop or rebuild `frontend/`)
+- A **GitHub Personal Access Token** (`GITHUB_TOKEN`) and **Gemini API Key** (`GEMINI_API_KEY`)
 
-Supported task preferences:
-
-```text
-auto
-docs_sync
-tests_hygiene
-dependency_update
-issue_to_code
-```
-
-Examples:
+### 2. Install Backend Dependencies & Configure `.env`
 
 ```powershell
-py -3.15 -m src.main --check
-py -3.15 -m src.main --status
-py -3.15 -m src.main --audit
+# Windows PowerShell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-py -3.15 -m src.main --repo owner/repo --task auto --dry-run --no-notify
-py -3.15 -m src.main --all --task auto --dry-run --inspect-only
-py -3.15 -m src.main --all --task auto --dry-run --report daily-report.json
-
-py -3.15 -m pytest -q -m "not docker"
-py -3.15 -m pytest -q -m docker
+Copy-Item .env.example .env
+# Edit .env to set GITHUB_TOKEN, GEMINI_API_KEY, OPTED_IN_REPOS, etc.
 ```
 
-`--dry-run` cannot perform git pushes, PR creation or updates, merges, repository
-creation, or issue creation. A dry run may inspect, plan, edit locally, and run
-verification, but it must stop before any GitHub write.
+```bash
+# macOS / Linux
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+cp .env.example .env
+```
+
+### 3. Verify Health & Optional Sandbox Image
+
+```bash
+# Validate config, budgets, and Docker daemon connectivity
+python -m src.main --check
+
+# Check current UTC-day usage and active locks
+python -m src.main --status
+
+# Send a test Discord webhook embed (requires DISCORD_WEBHOOK_URL)
+python -m src.main --test-notify
+
+# Optional: build pre-warmed Python sandbox image (includes pytest, ruff, mypy)
+docker build -f docker/Dockerfile.python-sandbox -t repo-maintainer-python-sandbox:latest .
+```
+
+### 4. Run the Control Plane UI (Recommended for Local Management)
+
+```powershell
+# Install and build the React UI (use npm.cmd on Windows if npm.ps1 is restricted)
+Push-Location frontend
+npm.cmd install
+npm.cmd run build
+Pop-Location
+
+# Start FastAPI Control Plane (serves both /api/* and built frontend/dist at http://127.0.0.1:8000)
+.\.venv\Scripts\python.exe -m src.main --serve
+```
+
+For frontend hot-reload during UI development, run `npm.cmd run dev` inside `frontend/` (`http://127.0.0.1:5173` proxies `/api` to `http://127.0.0.1:8000`).
 
 ---
 
-## Configuration
+## CLI Reference
 
-Configuration is centralized in `src/config.py` using Pydantic `Settings`.
-Environment variables and `.env` are supported. Ad-hoc environment lookups should
-not be added to modules outside this configuration layer.
+### Primary CLI (`python -m src.main`)
 
-Core settings:
+```bash
+# Diagnostics & Control Plane
+python -m src.main --check
+python -m src.main --status
+python -m src.main --audit
+python -m src.main --test-notify
+python -m src.main --serve --host 127.0.0.1 --port 8000
 
-| Variable | Meaning |
-|---|---|
-| `APP_ENV` | Development, staging, or production |
-| `LOG_LEVEL` | Logging level |
-| `GITHUB_TOKEN` | Local GitHub token |
-| `OPTED_IN_REPOS` | JSON array, comma-separated list, or CSV of allowlisted repos |
-| `DISCORD_WEBHOOK_URL` | Optional Discord webhook |
-| `NOTIFY_ON_NO_ACTION` | Notify after no-action runs |
-| `NOTIFICATION_TIMEOUT_SECONDS` | Discord request timeout |
-| `GEMINI_API_KEY` | Gemini credentials |
-| `GEMINI_MODEL` | Configurable Gemini model |
-| `AUTONOMY_TIER` | General autonomy mode |
-| `PROTECTED_BRANCHES` | Protected branch names |
-| `SANDBOX_*` | Sandbox timeout, memory, CPU, PID, and image settings |
-| `GIT_AUTHOR_NAME` | Commit author name |
-| `GIT_AUTHOR_EMAIL` | Commit author email |
-| `AI_READY_LABEL` | Issue label that makes an issue eligible |
-| `TIER2_MAX_DIFF_LINES` | Small-change threshold |
-| `MAX_PRS_PER_DAY` | Global PR budget |
-| `MAX_TOKENS_PER_DAY` | Global token budget |
-| `MAX_REPOS_PER_DAY` | New-repository budget |
-| `AGENT_MAX_RETRIES` | Correction attempt limit |
-| `AUTO_MERGE_TIER_2` | Enablement switch for Tier 2 merge |
-| `WORKSPACE_DIR` | Local clone workspace |
-| `STATE_DB_PATH` | SQLite state database |
-| `IDEAS_REPO` | Optional ideas repository |
-| `ALLOW_REPO_CREATION` | Explicit repository creation enablement |
-| `PAUSED_REPOS` | Repositories paused from processing |
+# Single repository (safe dry-run)
+python -m src.main --repo owner/repo --task auto --dry-run
 
-Safe defaults include:
+# Single repository (live PR creation for an ai-ready issue)
+python -m src.main --repo owner/repo --task issue_to_code
 
-- `AUTO_MERGE_TIER_2=false`
-- `ALLOW_REPO_CREATION=false`
-- `NEW_REPOS_PRIVATE_BY_DEFAULT=true`
-- `SANDBOX_PIDS_LIMIT=128`
-- `SANDBOX_MEM_LIMIT=512m`
-- `SANDBOX_CPUS=1.0`
-- `SANDBOX_TIMEOUT_SECONDS=120`
+# Read-only inspection across all opted-in repos (no edits, no LLM, works without Docker)
+python -m src.main --all --inspect-only --dry-run
 
----
+# Full daily batch across OPTED_IN_REPOS with durable checkpoints & JSON/Markdown reports
+python -m src.main --all --resume --task auto --report data/reports/daily.json --summary-file data/reports/daily.md
 
-## GitHub Actions
+# Ideas scaffolding & reusable module extraction proposals
+python -m src.main --all --scaffold-ideas --propose-extractions --dry-run
+```
 
-The maintainer workflow is named `Autonomous Repo Maintainer`.
+| Flag | Description |
+| --- | --- |
+| `--check` | Validate configuration, budgets, and Docker daemon health |
+| `--status` | Print current UTC-day PR/token/repo usage, backend type, and active locks |
+| `--audit` | Print implementation and safety boundary audit summary |
+| `--test-notify` | Send a test Discord webhook notification |
+| `--repo OWNER/REPO` | Target a single repository in `OPTED_IN_REPOS` |
+| `--all` | Run the crash-proof batch orchestrator across all `OPTED_IN_REPOS` |
+| `--task` | `auto` (default), `docs_sync`, `tests_hygiene`, `dependency_update`, `issue_to_code` |
+| `--dry-run` | Run inspect → plan → code → sandbox → secret scan without committing/pushing/PRs |
+| `--inspect-only` | Inspect repositories only; skip LLM planning/editing and writes |
+| `--resume` / `--no-resume` | Skip repos already completed today (UTC) via `repo_checkpoints` (default: `--resume`) |
+| `--scaffold-ideas` | Parse `IDEAS_REPO` issues & `ideas.md` and scaffold approved ideas |
+| `--propose-extractions` | Detect standalone reusable folders and open `extraction-proposal` issues |
+| `--no-notify` | Suppress Discord webhook notifications |
+| `--max-runtime SECONDS` | Override `MAX_GLOBAL_RUNTIME_SECONDS` |
+| `--max-retries N` | Override `AGENT_MAX_RETRIES` |
+| `--report PATH` | Write redacted JSON report |
+| `--summary-file PATH` | Write Markdown summary file (also writes `$GITHUB_STEP_SUMMARY` when set) |
+| `--verbose` | Enable `DEBUG` structured JSON logging |
+| `--serve`, `--host`, `--port`, `--allow-unauthenticated` | Run the FastAPI Control Plane server (refuses non-localhost bind without `CONTROL_PLANE_TOKEN` unless `--allow-unauthenticated` is passed) |
 
-It:
+### Production Engine CLI (`python -m src.production_backend`)
 
-- Runs daily at `03:00 UTC`
-- Supports manual workflow dispatch
-- Has repository concurrency protection
-- Allows cancellation in progress to remain false
-- Uses least-required repository permissions
-- Builds the Python sandbox image
-- Validates Gemini and allowlist configuration before execution
-- Runs the real `--all` CLI path
-- Supports repository, task, dry-run, scaffold, extraction, and inspect-only inputs
-- Produces workflow step summaries
+Used as the Docker container entrypoint (`CMD ["python", "-m", "src.production_backend", "--serve", "--host", "0.0.0.0", "--port", "8000"]`):
 
-Required Actions secret:
-
-- `GEMINI_API_KEY`
-
-The workflow uses `${{ github.token }}` for GitHub operations. It no longer
-requires `AGENT_GITHUB_TOKEN` for normal maintainer execution.
-
-Permissions:
-
-- `contents: write`
-- `pull-requests: write`
-- `issues: write`
-
-Repository variables should include:
-
-- `OPTED_IN_REPOS`
-- `GEMINI_MODEL`
-- `MAX_PRS_PER_DAY`
-- `MAX_TOKENS_PER_DAY`
-- `AUTO_MERGE_TIER_2`
-- `ALLOW_REPO_CREATION`
-- `MAX_REPOS_PER_DAY`
-- `PAUSED_REPOS`, optionally
-
-The current allowlist is:
-
-```text
-a-bit-of-ruhaan/new_throwaway_repo
+```bash
+python -m src.production_backend --check
+python -m src.production_backend --status
+python -m src.production_backend --run-daily --dry-run
+python -m src.production_backend --serve --host 127.0.0.1 --port 8000
 ```
 
 ---
 
-## Reports and Notifications
+## Control Plane UI & REST API
 
-Markdown reports include:
+All `/api/*` responses set `Cache-Control: no-store` and security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`). When `CONTROL_PLANE_TOKEN` is configured, protected endpoints require the `X-Control-Token` header.
 
-- Repository
-- Status
-- Task category
-- Branch
-- PR
-- Attempt count
-- Token count
-- Notes and reason
+| Group | Endpoints |
+| --- | --- |
+| **Health & Probes** | `GET /api/health/live`, `GET /api/health/ready`, `GET /api/health`, `GET /api/status`, `GET /api/audit`, `GET /api/logs/recent` |
+| **Runs & Streaming** | `GET /api/runs`, `POST /api/runs`, `GET /api/runs/{run_id}`, `POST /api/runs/{run_id}/cancel`, `GET /api/runs/{run_id}/stream` (SSE), `GET /api/runs/{run_id}/report?format=json\|md` |
+| **Batches & Locks** | `GET /api/batches`, `POST /api/runs/trigger`, `GET /api/locks`, `POST /api/locks/{owner}/{repo}/acquire`, `POST /api/locks/{owner}/{repo}/release` |
+| **Repositories** | `GET /api/repos`, `POST /api/repos`, `POST /api/repos/{owner}/{repo}/pause`, `POST /api/repos/{owner}/{repo}/unpause`, `GET /api/github/token-info`, `GET /api/github/repos` |
+| **Config & Readiness** | `GET /api/config`, `PATCH /api/config`, `GET /api/config/env-export`, `GET /api/readiness`, `PATCH /api/readiness`, `POST /api/notifications/test` |
+| **GitHub Actions Sync** | `GET /api/workflow`, `PATCH /api/workflow`, `POST /api/workflow/sync-github`, `POST /api/workflow/trigger` |
 
-Daily PR and token budget usage is summarized in the report.
-
-JSON reports include a UTC timestamp and typed result payload for each
-repository.
-
-The Discord notifier should send only concise aggregate events:
-
-- Run started/completed
-- Per-repository result
-- Meaningful improvement
-- Normal PR opened
-- Draft PR awaiting human review
-- CI failure
-- Security block
-- Budget exhaustion
-- Repository skipped or failed
-
-Notification failure must not undo or corrupt a completed GitHub operation.
+Interactive OpenAPI docs are available at `http://127.0.0.1:8000/api/docs` when `--serve` is running.
 
 ---
 
-## Architecture
+## Configuration Reference
 
-```text
-src/
-  config.py             Pydantic settings
-  logging_config.py     JSON logging and secret redaction
-  guards/
-    branch_guard.py     Branch and feature-branch validation
-    secret_scanner.py   Deterministic secret detection
-    push_gate.py        Fail-closed push authorization
-    budget.py           SQLite budget guard
-    repository_lock.py  Repository-level stale lock
-  sandbox/
-    detector.py         Project ecosystem and command detection
-    runner.py           Hardened Docker execution
-    models.py           Sandbox configuration and results
-  github_tools/
-    client.py           PyGithub operations
-    git_ops.py          GitPython workspaces and pushes
-    policy.py           Allowlist and tier policy
-    models.py           Typed GitHub results
-  agent/
-    inspector.py        Bounded repository context
-    dependencies.py     Dependency and OSV analysis
-    file_ops.py         Controlled file edits
-    llm.py              Gemini structured adapter
-    state.py            Typed graph state
-    schemas.py          Pydantic output schemas
-    nodes.py            LangGraph node implementations
-    graph.py            Graph assembly and execution
-    scheduler.py        Fair repository rotation
-  scaffolder/
-    ideas.py            Approved idea parsing
-    templates.py        Starter project scaffolding
-    extractor.py        Module extraction proposals
-  notifications/
-    discord.py          Discord webhook delivery
-    reporting.py        Markdown and JSON reports
+All settings are validated through Pydantic v2 `Settings` in [`src/config.py`](src/config.py) (see [`.env.example`](.env.example)):
 
-tests/                  Unit, integration, and Docker test coverage
-docs/                   Operational and engineering documentation
-.github/workflows/      CI and maintenance automation
+| Category | Variable | Default | Notes |
+| --- | --- | --- | --- |
+| **Core** | `APP_ENV`, `LOG_LEVEL` | `development`, `INFO` | Runtime mode and structured log level |
+| **GitHub** | `GITHUB_TOKEN`, `OPTED_IN_REPOS`, `PAUSED_REPOS`, `AI_READY_LABEL` | `[]`, `[]`, `ai-ready` | Allowlist (`JSON` array or CSV) and pause list |
+| **Gemini 4** | `GEMINI_API_KEY`, `GEMINI_API_KEY_BACKUP_1..4`, `GEMINI_MODEL` | `gemini-4-hydrogen` | Automatic failover across up to 5 keys; `temperature` unset |
+| **Autonomy** | `AUTONOMY_TIER`, `TIER2_MAX_DIFF_LINES`, `AUTO_MERGE_TIER_2` | `pr_review_required`, `120`, `false` | Tier 2 auto-merge disabled by default |
+| **Sandbox** | `SANDBOX_PYTHON_IMAGE`, `SANDBOX_NODE_IMAGE`, `SANDBOX_TIMEOUT_SECONDS`, `SANDBOX_MEM_LIMIT`, `SANDBOX_CPUS`, `SANDBOX_PIDS_LIMIT` | `python:3.12-slim`, `node:22-slim`, `120`, `512m`, `1.0`, `128` | Hardened offline container resource bounds |
+| **Quotas & Runtime** | `MAX_PRS_PER_DAY`, `MAX_TOKENS_PER_DAY`, `MAX_PRS_PER_REPO_PER_DAY`, `MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY`, `MAX_TASKS_EVALUATED_PER_REPO`, `MAX_GLOBAL_RUNTIME_SECONDS`, `MAX_REPO_RUNTIME_SECONDS`, `MAX_CONCURRENT_REPOSITORIES`, `LOCK_TTL_SECONDS`, `MAX_CI_MONITOR_SECONDS` | `3`, `150000`, `2`, `3`, `10`, `1800`, `600`, `1`, `900`, `900` | Daily UTC quotas, timeouts, and lock TTL |
+| **State & Security** | `DATABASE_URL`, `STATE_DB_PATH`, `REPORTS_DIR`, `WORKSPACE_DIR`, `CONTROL_PLANE_TOKEN`, `CORS_ALLOWED_ORIGINS` | `data/agent_state.db`, `data/reports`, `.workspaces` | PostgreSQL DSN or local SQLite WAL; Control Plane auth |
+| **Scaffolder & OSV** | `IDEAS_REPO`, `IDEAS_APPROVED_LABEL`, `ALLOW_REPO_CREATION`, `NEW_REPOS_PRIVATE_BY_DEFAULT`, `MAX_REPOS_PER_DAY`, `ENABLE_OSV_CHECK` | `scaffold-approved`, `false`, `true`, `1`, `true` | Scaffolder gates and OSV lookup toggle |
+| **Scheduler & Discord** | `SCHEDULER_ENABLED`, `SCHEDULER_UTC_HOUR`, `SCHEDULER_UTC_MINUTE`, `SCHEDULED_DRY_RUN`, `DISCORD_WEBHOOK_URL`, `NOTIFY_ON_NO_ACTION`, `NOTIFICATION_TIMEOUT_SECONDS` | `false`, `3`, `17`, `false`, `false`, `10.0` | Built-in UTC cron loop and Discord embed alerts |
+
+---
+
+## Docker & Production Deployment
+
+Run the full production stack (PostgreSQL 16 + FastAPI Control Plane + built React UI + built-in UTC scheduler) via [`docker-compose.yml`](docker-compose.yml):
+
+```bash
+cp .env.example .env
+# Fill in GITHUB_TOKEN, GEMINI_API_KEY, OPTED_IN_REPOS, CONTROL_PLANE_TOKEN, POSTGRES_PASSWORD
+
+docker compose up -d --build
 ```
+
+- Exposes the Control Plane at `http://127.0.0.1:8000` (localhost-bound).
+- Persists PostgreSQL data (`pg_data`), SQLite/reports (`app_data`), and git workspaces (`app_workspaces`).
+- Mounts `/var/run/docker.sock` so the container can spawn isolated sibling verification sandboxes.
+
+---
+
+## GitHub Actions Automation
+
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)**: Runs `pytest -v -m "not docker"` (Python 3.12) and `npm ci && npm run build` (Node 22) on pushes and PRs to `main`.
+- **[`.github/workflows/agent_cron.yml`](.github/workflows/agent_cron.yml)**:
+  - Runs automatically on a daily schedule (`0 3 * * *` UTC) and manually via `workflow_dispatch` (`repo`, `task`, `dry_run`, `scaffold_ideas`, `propose_extractions`, `inspect_only`).
+  - Builds `repo-maintainer-python-sandbox:latest`, restores `data/agent_state.db` cache across runs, validates `GEMINI_API_KEY` + `OPTED_IN_REPOS`, and executes `python -m src.main`.
+  - **Required GitHub Secrets**: `GEMINI_API_KEY` (and optional `GEMINI_API_KEY_BACKUP_1..4`), `AGENT_GITHUB_TOKEN` (PAT with `contents`, `pull-requests`, `issues` for cross-repo writes), `DISCORD_WEBHOOK_URL`, `DATABASE_URL` (optional).
+  - **Required GitHub Variables**: `OPTED_IN_REPOS` (and optional overrides such as `PAUSED_REPOS`, `GEMINI_MODEL`, `AUTONOMY_TIER`, `MAX_PRS_PER_DAY`, `MAX_TOKENS_PER_DAY`, `SCHEDULED_DRY_RUN`, `IDEAS_REPO`, `ALLOW_REPO_CREATION`).
+
+---
 
 ## Testing
 
-Offline unit and integration tests:
+```bash
+# Offline unit & bare-repo integration tests (no live GitHub/Gemini/Docker required)
+pytest -v -m "not docker"
 
-```powershell
-py -3.15 -m pytest -q -m "not docker"
+# Live Docker sandbox isolation tests (requires running Docker daemon)
+pytest -v -m docker
+
+# Frontend production build verification
+cd frontend && npm.cmd run build
 ```
 
-Docker-marked tests:
-
-```powershell
-py -3.15 -m pytest -q -m docker
-```
-
-Verified offline baseline:
-
-- 108 tests passed
-- 4 Docker tests deselected in the offline run
-
-Docker tests were skipped in the local environment because a Docker daemon was
-not available to the test runner.
-
-Tests cover configuration, branch and path safety, secret scanning, push gates,
-budgets, Git operations, GitHub clients, LangGraph paths, sandbox models,
-Discord behavior, reporting, task scaffolding, module extraction, and scheduler
-behavior.
-
-Additional adversarial and production coverage remains a roadmap priority,
-including live credentials, distributed lock recovery, corruption recovery,
-live CI polling, and real disposable-repository end-to-end tests.
+*(On Windows, if running bare-repo git tests in restricted sandboxes that block MSYS2 `sh.exe`, run `pytest` from a standard local shell or CI runner.)*
 
 ---
 
-## Local Setup
+## Additional Documentation
 
-Requirements:
-
-- Python 3.11 or newer
-- Git
-- Docker for sandbox verification
-- GitHub token for local live operations
-- Gemini API key for live model operations
-
-Create an environment:
-
-```powershell
-py -3.15 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-Configure `.env`, then validate:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.main --check
-.\.venv\Scripts\python.exe -m src.main --status
-.\.venv\Scripts\python.exe -m src.main --audit
-```
-
-Start a safe practice run:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.main --repo owner/repo --task auto --dry-run --no-notify
-```
-
-Run all allowed repositories:
-
-```powershell
-.\.venv\Scripts\python.exe -m src.main --all --task auto --dry-run
-```
-
----
-
-## Pausing or Stopping Automation
-
-Pause individual repositories:
-
-- Set `PAUSED_REPOS` to a comma-separated or JSON list
-- The workflow reports them as paused/no-action
-
-Stop all scheduled runs:
-
-- Disable the "Autonomous Repo Maintainer" workflow in GitHub Actions
-
-Prevent writes:
-
-- Use `--dry-run`
-- Set workflow_dispatch `dry_run=true`
-- Set `inspect_only=true`
-
-Prevent repository creation:
-
-- Keep `ALLOW_REPO_CREATION=false`
-
-Prevent automatic merge:
-
-- Keep `AUTO_MERGE_TIER_2=false`
-
----
-
-## Production Status and Known Limitations
-
-### Verified
-
-- Offline unit and integration suite passes
-- The upgrade branch passes CI
-- PR #2 is mergeable
-- Repository allowlist, secrets, variables, and workflow secrets are configured
-- Protected-branch and secret guards are implemented
-- Human-approved PR publication is configured
-- Tier 2 auto-merge is disabled
-- Repository creation is disabled
-
-### Not Yet Verified
-
-- Live Docker verification from the GitHub Actions runner
-- Live Gemini model compatibility for the exact configured model
-- Live PR creation by the maintainer after the upgrade merge
-- Live CI and PR lifecycle monitoring
-- Real major-change execution
-- Distributed multi-worker state
-- PostgreSQL migration
-- Live Discord delivery
-
-### Current Deployment Posture
-
-The upgrade is in Draft PR [#2](https://github.com/a-bit-of-ruhaan/new_throwaway_repo/pull/2).
-It must be merged before the upgraded workflow definition is active on `main`.
-The PR is not auto-merged. Human review and merge remain required.
-
----
-
-## Documentation
-
-- [PROJECT_GUIDE.txt](PROJECT_GUIDE.txt)
-- [PROJECT_AUDIT.md](docs/PROJECT_AUDIT.md)
-- [UPGRADE_ROADMAP.md](docs/UPGRADE_ROADMAP.md)
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [SECURITY.md](docs/SECURITY.md)
-- [OPERATIONS.md](docs/OPERATIONS.md)
-- [CONFIGURATION.md](docs/CONFIGURATION.md)
-- [DAILY_AUTOMATION.md](docs/DAILY_AUTOMATION.md)
-- [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Daily flow and system modules
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md) — Configuration overview
+- [docs/CONTROL_PLANE_API.md](docs/CONTROL_PLANE_API.md) — Control Plane API and UI contract
+- [docs/DAILY_AUTOMATION.md](docs/DAILY_AUTOMATION.md) — Daily batch automation notes
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — Operational runbooks
+- [docs/SECURITY.md](docs/SECURITY.md) — Security boundaries and fail-closed guarantees
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — Common setup and runtime troubleshooting
+- [docs/UPGRADE_ROADMAP.md](docs/UPGRADE_ROADMAP.md) — Upgrade roadmap and status
+- [docs/PROJECT_AUDIT.md](docs/PROJECT_AUDIT.md) — Baseline project audit notes

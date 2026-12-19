@@ -41,6 +41,7 @@ class _BareNewRepoGitManager(GitWorkspaceManager):
         commit_message: str,
         sandbox_results: list[SandboxResult],
         push: bool = True,
+        base_branch: str = "main",
     ) -> Any:
         return super().init_and_push_new_repo(
             repo_full_name=repo_full_name,
@@ -49,6 +50,7 @@ class _BareNewRepoGitManager(GitWorkspaceManager):
             commit_message=commit_message,
             sandbox_results=sandbox_results,
             push=push,
+            base_branch=base_branch,
         )
 
 
@@ -187,10 +189,21 @@ def test_scaffold_idea_repo_dry_run_disabled_secret_block_and_happy_path(
             html_url="https://github.com/acme/smart-cli",
         )
         gh.get_user.return_value = user_mock
+        new_repo_mock = MagicMock()
+        new_repo_mock.create_pull.return_value = SimpleNamespace(
+            number=1,
+            html_url="https://github.com/acme/smart-cli/pull/1",
+        )
         ideas_repo_mock = MagicMock()
         ideas_issue_mock = MagicMock()
         ideas_repo_mock.get_issue.return_value = ideas_issue_mock
-        gh.get_repo.return_value = ideas_repo_mock
+
+        def _get_repo(full_name: str) -> MagicMock:
+            if full_name == "acme/smart-cli":
+                return new_repo_mock
+            return ideas_repo_mock
+
+        gh.get_repo.side_effect = _get_repo
 
         sandbox_runner = MagicMock()
         sandbox_runner.run_verification_suite.return_value = [
@@ -271,20 +284,67 @@ def test_scaffold_idea_repo_dry_run_disabled_secret_block_and_happy_path(
     assert res_leaky.status == "blocked_secret"
     gh_leaky.get_user.return_value.create_repo.assert_not_called()
 
-    # 4. Happy path creates private repo, pushes to bare remote, labels & comments, increments budget
+    # 4. Happy path creates private repo (auto_init=True), pushes ai/scaffold-* branch, opens Draft PR
     deps_ok, gh_ok, budget_ok = _build_deps(allow_create=True, llm_changeset=clean_edit)
     res_ok = scaffold_idea_repo(idea, deps_ok, "acme/ideas", dry_run=False)
     assert res_ok.status == "repo_created"
     assert res_ok.repo_url == "https://github.com/acme/smart-cli"
+    assert res_ok.pr_url == "https://github.com/acme/smart-cli/pull/1"
     gh_ok.get_user.return_value.create_repo.assert_called_once_with(
         name="smart-cli",
         description="Smart CLI utility",
         private=True,
-        auto_init=False,
+        auto_init=True,
     )
-    assert "main" in [h.name for h in Repo(bare_dir).heads]
-    gh_ok.get_repo.return_value.get_issue.return_value.add_to_labels.assert_called_once_with(
-        "scaffolded"
-    )
-    gh_ok.get_repo.return_value.get_issue.return_value.create_comment.assert_called_once()
+    pushed_heads = [h.name for h in Repo(bare_dir).heads]
+    assert "main" not in pushed_heads
+    assert any(h.startswith("ai/scaffold-smart-cli-") for h in pushed_heads)
+    ideas_issue = gh_ok.get_repo("acme/ideas").get_issue.return_value
+    ideas_issue.add_to_labels.assert_called_once_with("scaffolded")
+    ideas_issue.create_comment.assert_called_once()
     assert budget_ok.repos_created == 1
+
+
+def test_scaffold_github_tool_error_returns_error_not_disabled(tmp_path: Path) -> None:
+    """When allow_repo_creation=True, a GitHub/git failure must report status='error', not 'disabled'."""
+    from src.github_tools.models import GitHubToolError
+
+    idea = IdeaSpec(
+        source_type="ideas_md",
+        source_id="1",
+        repo_name="fail-cli",
+        description="CLI that fails push",
+        stack="python-cli",
+        requirements="",
+    )
+    settings = Settings(
+        _env_file=None,
+        github_opted_in_repos=["acme/demo"],
+        ideas_repo="acme/ideas",
+        allow_repo_creation=True,
+        workspace_dir=tmp_path / "ws",
+    )
+    sandbox_runner = MagicMock()
+    sandbox_runner.run_verification_suite.return_value = [
+        SandboxResult(
+            command=["pytest", "-q"],
+            image="python:3.12-slim",
+            exit_code=0,
+            stdout="ok\n",
+            stderr="",
+            duration_seconds=0.1,
+        )
+    ]
+    gh_client = MagicMock()
+    gh_client.create_repository.side_effect = GitHubToolError("push rejected: 403")
+    deps = AgentDependencies(
+        settings=settings,
+        budget_guard=BudgetGuard(max_prs=3, max_tokens=100_000, max_repos=1),
+        sandbox_runner=sandbox_runner,
+        git_ops=MagicMock(),
+        github_client=gh_client,
+        llm_client=MagicMock(),
+    )
+    res = scaffold_idea_repo(idea, deps, "acme/ideas", dry_run=False)
+    assert res.status == "error"
+    assert "403" in res.reason

@@ -44,6 +44,18 @@ class VulnerabilityFinding:
     source_file: str
 
 
+OsvStatus = Literal["clean", "vulnerable", "unknown", "check_failed", "disabled", "not_applicable"]
+
+
+@dataclass(frozen=True)
+class OsvCheckResult:
+    """Explicit OSV check outcome preserving error/unknown visibility."""
+
+    findings: list[VulnerabilityFinding]
+    status: OsvStatus
+    detail: str
+
+
 def _parse_pep508_line(raw_line: str, source_file: str) -> DependencySpec | None:
     without_comment = raw_line.split("#", 1)[0].strip()
     if not without_comment:
@@ -158,16 +170,52 @@ def parse_package_json(path: Path) -> list[DependencySpec]:
     return specs
 
 
+def _scan_manifest_dir(target_dir: Path, repo_root: Path) -> list[DependencySpec]:
+    collected: list[DependencySpec] = []
+    files: list[Path] = [
+        *sorted(target_dir.glob("requirements*.txt")),
+        target_dir / "pyproject.toml",
+        target_dir / "package.json",
+    ]
+    for manifest in files:
+        if not manifest.is_file():
+            continue
+        if manifest.name.startswith("requirements"):
+            parsed = parse_requirements_txt(manifest)
+        elif manifest.name == "pyproject.toml":
+            parsed = parse_pyproject_toml(manifest)
+        else:
+            parsed = parse_package_json(manifest)
+        rel_source = manifest.relative_to(repo_root).as_posix()
+        if rel_source != manifest.name:
+            parsed = [
+                DependencySpec(
+                    name=spec.name,
+                    version=spec.version,
+                    ecosystem=spec.ecosystem,
+                    source_file=rel_source,
+                    raw_spec=spec.raw_spec,
+                )
+                for spec in parsed
+            ]
+        collected.extend(parsed)
+    return collected
+
+
 def scan_repo_dependencies(repo_path: Path) -> list[DependencySpec]:
-    """Collect dependency specifications from all recognized manifests in `repo_path`."""
+    """Collect dependency specifications from root or depth-1 monorepo manifests."""
     if not repo_path.is_dir():
         return []
 
-    collected: list[DependencySpec] = []
-    for req_file in sorted(repo_path.glob("requirements*.txt")):
-        collected.extend(parse_requirements_txt(req_file))
-    collected.extend(parse_pyproject_toml(repo_path / "pyproject.toml"))
-    collected.extend(parse_package_json(repo_path / "package.json"))
+    collected = _scan_manifest_dir(repo_path, repo_path)
+    if collected:
+        return collected
+
+    ignored = {".git", ".venv", "__pycache__", "node_modules"}
+    for child in sorted(repo_path.iterdir(), key=lambda p: p.name.lower()):
+        if not child.is_dir() or child.name.startswith(".") or child.name in ignored:
+            continue
+        collected.extend(_scan_manifest_dir(child, repo_path))
     return collected
 
 
@@ -193,15 +241,26 @@ def _extract_fixed_version(vuln: dict[str, Any]) -> str | None:
     return None
 
 
-def check_osv_vulnerabilities(
+def check_osv_with_status(
     deps: list[DependencySpec],
     http_client: httpx.Client | None = None,
     timeout: float = 10.0,
-) -> list[VulnerabilityFinding]:
-    """Query OSV `querybatch` for pinned dependencies and return vulnerability findings."""
+) -> OsvCheckResult:
+    """Query OSV `querybatch` and return findings plus explicit status (`clean`, `vulnerable`, `unknown`, `check_failed`)."""
+    if not deps:
+        return OsvCheckResult(
+            findings=[],
+            status="not_applicable",
+            detail="No dependency manifests detected.",
+        )
+
     queryable = [dep for dep in deps if dep.version]
     if not queryable:
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="not_applicable",
+            detail=f"{len(deps)} dependency spec(s) found without exact pinned versions; OSV batch query skipped.",
+        )
 
     payload = {
         "queries": [
@@ -226,11 +285,19 @@ def check_osv_vulnerabilities(
             "osv_vulnerability_lookup_failed",
             extra={"error": type(exc).__name__},
         )
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="check_failed",
+            detail=f"OSV API lookup failed ({type(exc).__name__}). Status is UNKNOWN — do not treat as 0 advisories.",
+        )
 
     results = body.get("results") if isinstance(body, dict) else None
     if not isinstance(results, list):
-        return []
+        return OsvCheckResult(
+            findings=[],
+            status="unknown",
+            detail="OSV API returned a malformed or missing 'results' payload. Status is UNKNOWN.",
+        )
 
     findings: list[VulnerabilityFinding] = []
     for dep, entry in zip(queryable, results, strict=False):
@@ -256,15 +323,38 @@ def check_osv_vulnerabilities(
                     source_file=dep.source_file,
                 )
             )
-    return findings
+    if findings:
+        return OsvCheckResult(
+            findings=findings,
+            status="vulnerable",
+            detail=f"{len(queryable)} pinned dependencies queried via OSV API · {len(findings)} advisory(ies) found.",
+        )
+    return OsvCheckResult(
+        findings=[],
+        status="clean",
+        detail=f"{len(queryable)} pinned dependencies queried via OSV API · 0 advisories returned.",
+    )
+
+
+def check_osv_vulnerabilities(
+    deps: list[DependencySpec],
+    http_client: httpx.Client | None = None,
+    timeout: float = 10.0,
+) -> list[VulnerabilityFinding]:
+    """Query OSV `querybatch` for pinned dependencies and return vulnerability findings."""
+    return check_osv_with_status(deps, http_client=http_client, timeout=timeout).findings
 
 
 def format_dependency_report(
     deps: list[DependencySpec],
     findings: list[VulnerabilityFinding],
+    osv_status: str | None = None,
+    osv_detail: str | None = None,
 ) -> str:
     """Format a concise prompt-ready dependency and advisory summary."""
     if not deps and not findings:
+        if osv_status in {"unknown", "check_failed"}:
+            return f"No dependency manifests detected. OSV Status: {osv_status.upper()} ({osv_detail or 'lookup failed'})."
         return "No dependency manifests detected."
 
     lines: list[str] = [f"Detected {len(deps)} dependency spec(s):"]
@@ -282,6 +372,12 @@ def format_dependency_report(
                 f"- {finding.advisory_id}: {finding.package}=={finding.current_version}"
                 f"{fix_note} ({finding.source_file}) — {finding.summary}"
             )
+    elif osv_status in {"unknown", "check_failed"}:
+        lines.append(
+            f"OSV Security Advisories: {osv_status.upper()} ({osv_detail or 'advisory lookup did not complete'})."
+        )
+    elif osv_status == "disabled":
+        lines.append("OSV Security Advisories: disabled by configuration.")
     else:
         lines.append("OSV Security Advisories: none detected.")
 

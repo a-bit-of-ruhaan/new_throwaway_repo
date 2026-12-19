@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Literal
 
 from langgraph.graph import END, START, StateGraph
@@ -101,7 +102,7 @@ def build_maintainer_graph(deps: AgentDependencies) -> Any:
     return graph.compile()
 
 
-def run_repo_maintenance(
+def _build_initial_state(
     deps: AgentDependencies,
     repo_full_name: str,
     requested_task: Literal[
@@ -110,13 +111,12 @@ def run_repo_maintenance(
         "tests_hygiene",
         "dependency_update",
         "issue_to_code",
-    ] = "auto",
-    dry_run: bool = False,
-    inspect_only: bool = False,
-) -> AgentRunSummary:
-    """Execute the compiled LangGraph maintenance workflow for `repo_full_name`."""
-    app = build_maintainer_graph(deps)
-    initial_state: AgentState = {
+    ],
+    dry_run: bool,
+    inspect_only: bool,
+    run_id: str | None = None,
+) -> AgentState:
+    state: AgentState = {
         "repo_full_name": repo_full_name,
         "requested_task": requested_task,
         "dry_run": dry_run,
@@ -131,8 +131,15 @@ def run_repo_maintenance(
         "secret_findings": [],
         "last_error_feedback": "",
         "audit_log": [],
+        "osv_status": "unknown",
+        "osv_detail": "",
     }
-    final_state: AgentState = app.invoke(initial_state)
+    if run_id:
+        state["run_id"] = run_id
+    return state
+
+
+def _summary_from_state(repo_full_name: str, final_state: AgentState) -> AgentRunSummary:
     plan = final_state.get("plan") or {}
     return AgentRunSummary(
         repo_full_name=repo_full_name,
@@ -147,4 +154,74 @@ def run_repo_maintenance(
         tokens_spent=int(final_state.get("tokens_spent", 0)),
         reason=str(final_state.get("reason", "")),
         audit_log=list(final_state.get("audit_log", [])),
+        osv_status=str(final_state.get("osv_status", "unknown")),
+        osv_detail=str(final_state.get("osv_detail", "")),
     )
+
+
+def run_repo_maintenance(
+    deps: AgentDependencies,
+    repo_full_name: str,
+    requested_task: Literal[
+        "auto",
+        "docs_sync",
+        "tests_hygiene",
+        "dependency_update",
+        "issue_to_code",
+    ] = "auto",
+    dry_run: bool = False,
+    inspect_only: bool = False,
+    run_id: str | None = None,
+) -> AgentRunSummary:
+    """Execute the compiled LangGraph maintenance workflow for `repo_full_name`."""
+    app = build_maintainer_graph(deps)
+    initial_state = _build_initial_state(
+        deps=deps,
+        repo_full_name=repo_full_name,
+        requested_task=requested_task,
+        dry_run=dry_run,
+        inspect_only=inspect_only,
+        run_id=run_id,
+    )
+    final_state: AgentState = app.invoke(initial_state)
+    return _summary_from_state(repo_full_name, final_state)
+
+
+def stream_repo_maintenance(
+    deps: AgentDependencies,
+    repo_full_name: str,
+    requested_task: Literal[
+        "auto",
+        "docs_sync",
+        "tests_hygiene",
+        "dependency_update",
+        "issue_to_code",
+    ] = "auto",
+    dry_run: bool = False,
+    inspect_only: bool = False,
+    on_node_update: Callable[[str, dict[str, Any], AgentState], None] | None = None,
+    run_id: str | None = None,
+) -> tuple[AgentRunSummary, AgentState]:
+    """Stream node-by-node LangGraph execution and return `(summary, final_state)`."""
+    app = build_maintainer_graph(deps)
+    merged_state: AgentState = _build_initial_state(
+        deps=deps,
+        repo_full_name=repo_full_name,
+        requested_task=requested_task,
+        dry_run=dry_run,
+        inspect_only=inspect_only,
+        run_id=run_id,
+    )
+    for chunk in app.stream(merged_state, stream_mode="updates"):
+        if not isinstance(chunk, dict):
+            continue
+        for node_name, update in chunk.items():
+            if isinstance(update, dict):
+                for key, val in update.items():
+                    if key == "audit_log" and isinstance(val, list):
+                        merged_state["audit_log"] = list(merged_state.get("audit_log", [])) + val
+                    else:
+                        merged_state[key] = val  # type: ignore[literal-required]
+                if on_node_update is not None:
+                    on_node_update(node_name, update, merged_state)
+    return _summary_from_state(repo_full_name, merged_state), merged_state

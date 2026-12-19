@@ -97,3 +97,5 @@ class AgentRunSummary(BaseModel):
     tokens_spent: int = 0
     reason: str = ""
     audit_log: list[str] = Field(default_factory=list)
+    osv_status: str = "unknown"
+    osv_detail: str = ""

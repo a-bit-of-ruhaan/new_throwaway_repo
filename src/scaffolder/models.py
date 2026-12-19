@@ -33,8 +33,10 @@ class ScaffoldResult:
         "blocked_secret",
         "budget_exceeded",
         "disabled",
+        "error",
     ]
     repo_url: str | None = None
+    pr_url: str | None = None
     reason: str = ""
 
 

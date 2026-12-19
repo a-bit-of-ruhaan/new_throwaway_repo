@@ -313,8 +313,9 @@ class GitWorkspaceManager:
         commit_message: str,
         sandbox_results: list[SandboxResult],
         push: bool = True,
+        base_branch: str = "main",
     ) -> CommitPushResult:
-        """Initialize a fresh repository, verify sandbox + secret gates, commit, and push `main`."""
+        """Initialize a fresh repository and push ONLY an `ai/scaffold-*` feature branch (never main)."""
         if not sandbox_results or not all(result.passed for result in sandbox_results):
             raise VerificationGateError(
                 "New repo push blocked: non-empty passing Docker sandbox results are required."
@@ -335,20 +336,42 @@ class GitWorkspaceManager:
         if has_secrets(findings):
             raise SecretDetectedError(findings)
 
+        repo_slug = repo_full_name.split("/")[-1]
+        branch_name = build_feature_branch_name(f"scaffold-{repo_slug}")
+        assert_safe_branch(branch_name, default_branch=base_branch)
+
         try:
-            repo = Repo.init(local_dir, initial_branch="main")
-            repo.git.add(A=True)
+            repo = Repo.init(local_dir, initial_branch=branch_name)
+            if "origin" in [r.name for r in repo.remotes]:
+                repo.delete_remote("origin")
+            origin = repo.create_remote("origin", remote_url)
+
+            env = self._auth_env_for_url(remote_url)
             author = Actor(self.author_name, self.author_email)
+
+            if push:
+                # If the remote already has `base_branch` (auto_init=True), base our feature branch on it
+                try:
+                    origin.fetch(base_branch, env=env)
+                    remote_ref = f"origin/{base_branch}"
+                    if remote_ref in [ref.name for ref in origin.refs]:
+                        scaffold_snapshot = {
+                            rel: (local_dir / rel).read_bytes() for rel in all_files
+                        }
+                        repo.git.checkout("-B", branch_name, remote_ref)
+                        for rel, data in scaffold_snapshot.items():
+                            dest = local_dir / rel
+                            dest.parent.mkdir(parents=True, exist_ok=True)
+                            dest.write_bytes(data)
+                except GitCommandError:
+                    pass
+
+            repo.git.add(A=True)
             commit = repo.index.commit(commit_message, author=author, committer=author)
             commit_sha = commit.hexsha
 
-            if "origin" in [r.name for r in repo.remotes]:
-                repo.delete_remote("origin")
-            repo.create_remote("origin", remote_url)
-
             if push:
-                env = self._auth_env_for_url(remote_url)
-                repo.git.push("--set-upstream", "origin", "main", env=env)
+                repo.git.push("--set-upstream", "origin", branch_name, env=env)
         except GitCommandError as exc:
             safe_msg = self._redact_text(str(exc))
             raise GitHubToolError(f"Failed to push new repository '{repo_full_name}': {safe_msg}") from exc
@@ -357,6 +380,7 @@ class GitWorkspaceManager:
             "git_new_repo_pushed",
             extra={
                 "repo": repo_full_name,
+                "branch": branch_name,
                 "commit_sha": commit_sha,
                 "pushed": push,
                 "files_count": len(all_files),
@@ -364,7 +388,7 @@ class GitWorkspaceManager:
         )
         return CommitPushResult(
             repo_full_name=repo_full_name,
-            branch_name="main",
+            branch_name=branch_name,
             commit_sha=commit_sha,
             changed_files=all_files,
             pushed=push,

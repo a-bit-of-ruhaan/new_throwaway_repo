@@ -2,7 +2,8 @@ name: Autonomous Repo Maintainer
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # 12:00 PM IST (06:30 UTC) daily — runs on GitHub Actions cloud runners
+    - cron: "30 6 * * *"
   workflow_dispatch:
     inputs:
       repo:
@@ -71,32 +72,65 @@ jobs:
       - name: Build Python sandbox image
         run: docker build -t repo-maintainer-python-sandbox:latest -f docker/Dockerfile.python-sandbox .
 
+      - name: Pull Node sandbox image
+        run: docker pull node:22-slim
+
+      - name: Restore SQLite daily budget & lock state
+        uses: actions/cache/restore@v4
+        with:
+          path: data/agent_state.db
+          key: agent-state-${{ github.run_id }}
+          restore-keys: |
+            agent-state-
+
       - name: Validate required configuration
         env:
-          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_API_KEY_BACKUP_1 }}
+          HAS_AGENT_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
         run: |
-          test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY is not configured"; exit 1; }
+          test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY (or backup) is not configured"; exit 1; }
           test -n "$OPTED_IN_REPOS" || { echo "::error::OPTED_IN_REPOS is not configured"; exit 1; }
+          if [ -z "$HAS_AGENT_TOKEN" ]; then
+            echo "::warning::AGENT_GITHUB_TOKEN is not set; falling back to github.token (only accesses this repository, not other OPTED_IN_REPOS)."
+          fi
 
       - name: Run Autonomous Repo Maintainer
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY_BACKUP_1: ${{ secrets.GEMINI_API_KEY_BACKUP_1 }}
+          GEMINI_API_KEY_BACKUP_2: ${{ secrets.GEMINI_API_KEY_BACKUP_2 }}
+          GEMINI_API_KEY_BACKUP_3: ${{ secrets.GEMINI_API_KEY_BACKUP_3 }}
+          GEMINI_API_KEY_BACKUP_4: ${{ secrets.GEMINI_API_KEY_BACKUP_4 }}
+          GITHUB_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN || github.token }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
+          PAUSED_REPOS: ${{ vars.PAUSED_REPOS || '[]' }}
+          AUTONOMY_TIER: ${{ vars.AUTONOMY_TIER || 'pr_review_required' }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-4-hydrogen' }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           SANDBOX_PYTHON_IMAGE: repo-maintainer-python-sandbox:latest
           MAX_PRS_PER_DAY: ${{ vars.MAX_PRS_PER_DAY || '3' }}
-          MAX_TOKENS_PER_DAY: ${{ vars.MAX_TOKENS_PER_DAY || '150000' }}
+          MAX_TOKENS_PER_DAY: ${{ vars.MAX_TOKENS_PER_DAY || '500000' }}
+          MAX_PRS_PER_REPO_PER_DAY: ${{ vars.MAX_PRS_PER_REPO_PER_DAY || '2' }}
+          MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY: ${{ vars.MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY || '3' }}
+          MAX_TASKS_EVALUATED_PER_REPO: ${{ vars.MAX_TASKS_EVALUATED_PER_REPO || '10' }}
+          MAX_GLOBAL_RUNTIME_SECONDS: ${{ vars.MAX_GLOBAL_RUNTIME_SECONDS || '1800' }}
+          MAX_REPO_RUNTIME_SECONDS: ${{ vars.MAX_REPO_RUNTIME_SECONDS || '600' }}
+          MAX_CONCURRENT_REPOSITORIES: ${{ vars.MAX_CONCURRENT_REPOSITORIES || '1' }}
+          MAX_CI_MONITOR_SECONDS: ${{ vars.MAX_CI_MONITOR_SECONDS || '900' }}
+          LOCK_TTL_SECONDS: ${{ vars.LOCK_TTL_SECONDS || '900' }}
           AUTO_MERGE_TIER_2: ${{ vars.AUTO_MERGE_TIER_2 || 'false' }}
           IDEAS_REPO: ${{ vars.IDEAS_REPO }}
           ALLOW_REPO_CREATION: ${{ vars.ALLOW_REPO_CREATION || 'false' }}
           MAX_REPOS_PER_DAY: ${{ vars.MAX_REPOS_PER_DAY || '1' }}
+          ENABLE_OSV_CHECK: ${{ vars.ENABLE_OSV_CHECK || 'true' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
           STATE_DB_PATH: data/agent_state.db
+          REPORTS_DIR: data/reports
           INPUT_REPO: ${{ inputs.repo }}
           INPUT_TASK: ${{ inputs.task || 'auto' }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SCHEDULED_DRY_RUN: ${{ vars.SCHEDULED_DRY_RUN || 'false' }}
           INPUT_SCAFFOLD_IDEAS: ${{ inputs.scaffold_ideas }}
           INPUT_PROPOSE_EXTRACTIONS: ${{ inputs.propose_extractions }}
           INPUT_INSPECT_ONLY: ${{ inputs.inspect_only }}
@@ -105,10 +139,10 @@ jobs:
           if [ -n "$INPUT_REPO" ]; then
             args+=(--repo "$INPUT_REPO")
           else
-            args+=(--all)
+            args+=(--all --resume)
           fi
           args+=(--task "$INPUT_TASK")
-          if [ "$INPUT_DRY_RUN" = "true" ]; then
+          if [ "$INPUT_DRY_RUN" = "true" ] || { [ -z "$INPUT_DRY_RUN" ] && [ "$INPUT_SCHEDULED_DRY_RUN" = "true" ]; }; then
             args+=(--dry-run)
           fi
           if [ "$INPUT_SCAFFOLD_IDEAS" = "true" ]; then
@@ -121,3 +155,10 @@ jobs:
             args+=(--inspect-only)
           fi
           python -m src.main "${args[@]}"
+
+      - name: Save SQLite daily budget & lock state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/agent_state.db
+          key: agent-state-${{ github.run_id }}

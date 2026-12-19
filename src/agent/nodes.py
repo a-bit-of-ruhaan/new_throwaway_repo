@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+import json
 from pathlib import Path
 from typing import Any
 
 from src.agent.dependencies import (
-    check_osv_vulnerabilities,
+    OsvCheckResult,
+    check_osv_with_status,
     format_dependency_report,
     scan_repo_dependencies,
 )
@@ -128,7 +130,7 @@ def create_agent_nodes(
             issues = deps.github_client.list_ai_ready_issues(
                 repo_full_name,
                 label=deps.settings.ai_ready_label,
-            )
+            )[: max(1, deps.settings.max_tasks_evaluated_per_repo)]
             repo_path = deps.git_ops.clone_or_refresh(
                 repo_full_name,
                 base_branch=metadata.default_branch,
@@ -152,21 +154,34 @@ def create_agent_nodes(
                 if profile.ecosystem == "python":
                     commands = [["python", "-m", "compileall", "-q", "."]]
                 elif profile.ecosystem == "node":
+                    pkg_targets = [
+                        f for f in profile.detected_files if f.endswith("package.json")
+                    ] or ["package.json"]
                     commands = [
                         [
                             "node",
                             "-e",
-                            "JSON.parse(require('fs').readFileSync('package.json', 'utf8'))",
+                            f"JSON.parse(require('fs').readFileSync({json.dumps(pkg)}, 'utf8'))",
                         ]
+                        for pkg in pkg_targets
                     ]
 
             dep_specs = scan_repo_dependencies(repo_path)
-            vuln_findings = (
-                check_osv_vulnerabilities(dep_specs)
-                if deps.settings.enable_osv_check
-                else []
+            if deps.settings.enable_osv_check:
+                osv_result = check_osv_with_status(dep_specs)
+            else:
+                osv_result = OsvCheckResult(
+                    findings=[],
+                    status="disabled",
+                    detail="OSV dependency advisory lookup disabled (ENABLE_OSV_CHECK=false).",
+                )
+            vuln_findings = osv_result.findings
+            dep_report = format_dependency_report(
+                dep_specs,
+                vuln_findings,
+                osv_status=osv_result.status,
+                osv_detail=osv_result.detail,
             )
-            dep_report = format_dependency_report(dep_specs, vuln_findings)
             repo_context = collect_repo_context(
                 repo_path,
                 commits,
@@ -202,6 +217,8 @@ def create_agent_nodes(
             ],
             "dependency_findings": [asdict(f) for f in vuln_findings],
             "has_dependency_manifests": bool(dep_specs),
+            "osv_status": osv_result.status,
+            "osv_detail": osv_result.detail,
             "status": "no_action" if state.get("inspect_only", False) else "ready",
             "reason": (
                 "Inspection completed; implementation skipped by --inspect-only."
@@ -385,7 +402,8 @@ def create_agent_nodes(
         image = state["project_image"]
         commands = state["verification_commands"]
         options = SandboxConfig.from_settings(deps.settings).to_run_options(
-            read_only_workspace=True
+            read_only_workspace=True,
+            run_id=state.get("run_id"),
         )
 
         try:
@@ -535,6 +553,7 @@ def create_agent_nodes(
                     pr_number=pr_result.number,
                     tier=tier,
                     auto_merge_enabled=True,
+                    max_ci_monitor_seconds=deps.settings.max_ci_monitor_seconds,
                 )
         except BudgetExceededError as exc:
             return {

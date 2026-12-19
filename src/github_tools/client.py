@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Callable
 from types import TracebackType
 from typing import Any
 
@@ -48,6 +50,7 @@ class GitHubClient:
         self.allowed_repos: list[str] = list(allowed_repos)
         self.budget_guard: BudgetGuard = budget_guard
         self.ideas_repo: str | None = ideas_repo
+        self._newly_created_repos: set[str] = set()
         self._gh: Github = github_instance or Github(auth=Auth.Token(github_token))
 
     def __enter__(self) -> GitHubClient:
@@ -263,11 +266,13 @@ class GitHubClient:
                 name=name,
                 description=description,
                 private=private,
-                auto_init=False,
+                auto_init=True,
             )
             self.budget_guard.record_repo(1)
+            full_name = str(created.full_name)
+            self._newly_created_repos.add(full_name.lower())
             return RepoMetadata(
-                full_name=str(created.full_name),
+                full_name=full_name,
                 default_branch=str(getattr(created, "default_branch", None) or "main"),
                 private=bool(created.private),
                 open_issues_count=int(getattr(created, "open_issues_count", 0)),
@@ -275,6 +280,59 @@ class GitHubClient:
             )
         except GithubException as exc:
             raise GitHubToolError(f"Failed to create repository '{name}': {exc}") from exc
+
+    def open_scaffold_pull_request(
+        self,
+        repo_full_name: str,
+        title: str,
+        body: str,
+        head_branch: str,
+        base_branch: str,
+        sandbox_results: list[SandboxResult],
+    ) -> PullRequestResult:
+        """Open a Tier 3 Draft PR on a repository created during this run."""
+        if repo_full_name.strip().lower() not in self._newly_created_repos:
+            assert_repo_allowed(repo_full_name, self.allowed_repos)
+        assert_safe_branch(head_branch, default_branch=base_branch)
+        if not sandbox_results or not all(res.passed for res in sandbox_results):
+            raise VerificationGateError(
+                "Cannot open scaffold PR without passing Docker sandbox verification results."
+            )
+        if not self.budget_guard.reserve_pr(1):
+            raise BudgetExceededError("PR budget exceeded for this execution run.")
+        try:
+            repo = self._gh.get_repo(repo_full_name)
+            footer = self._build_verification_footer(
+                AutonomyTier.TIER_3_HUMAN_APPROVAL,
+                TaskCategory.MAINTENANCE_REFACTOR
+                if hasattr(TaskCategory, "MAINTENANCE_REFACTOR")
+                else TaskCategory.DOCS_SYNC,
+                sandbox_results,
+            )
+            full_body = f"{body.rstrip()}\n\n{footer}" if body.strip() else footer
+            pr = repo.create_pull(
+                title=title,
+                body=full_body,
+                head=head_branch,
+                base=base_branch,
+                draft=True,
+            )
+            return PullRequestResult(
+                number=int(pr.number),
+                url=str(pr.html_url),
+                branch_name=head_branch,
+                base_branch=base_branch,
+                draft=True,
+                tier=AutonomyTier.TIER_3_HUMAN_APPROVAL,
+                created=True,
+            )
+        except Exception as exc:
+            self.budget_guard.release_pr_reservation(1)
+            if isinstance(exc, GithubException):
+                raise GitHubToolError(
+                    f"Failed to open scaffold PR for '{repo_full_name}': {exc}"
+                ) from exc
+            raise
 
     @staticmethod
     def _build_verification_footer(
@@ -381,8 +439,13 @@ class GitHubClient:
         pr_number: int,
         tier: AutonomyTier,
         auto_merge_enabled: bool,
+        *,
+        max_ci_monitor_seconds: int = 0,
+        poll_interval_seconds: float = 15.0,
+        sleep_fn: Callable[[float], None] | None = None,
+        time_fn: Callable[[], float] | None = None,
     ) -> AutoMergeResult:
-        """Squash-merge a Tier 2 PR only when enabled and all CI checks pass."""
+        """Squash-merge a Tier 2 PR only when enabled and all CI checks pass (with optional bounded CI polling)."""
         assert_repo_allowed(repo_full_name, self.allowed_repos)
 
         if not auto_merge_enabled:
@@ -402,87 +465,97 @@ class GitHubClient:
             )
 
         repo = self._get_allowed_repo(repo_full_name)
+        clock = time_fn or time.monotonic
+        sleeper = sleep_fn or time.sleep
+        deadline = clock() + max(0, max_ci_monitor_seconds)
+
         try:
-            pr = repo.get_pull(pr_number)
-            if getattr(pr, "draft", False) or getattr(pr, "merged", False) or pr.state != "open":
-                return AutoMergeResult(
-                    pr_number=pr_number,
-                    merged=False,
-                    status="blocked",
-                    reason="Pull request is draft, already merged, or not open.",
+            while True:
+                pr = repo.get_pull(pr_number)
+                if getattr(pr, "draft", False) or getattr(pr, "merged", False) or pr.state != "open":
+                    return AutoMergeResult(
+                        pr_number=pr_number,
+                        merged=False,
+                        status="blocked",
+                        reason="Pull request is draft, already merged, or not open.",
+                    )
+
+                commit = repo.get_commit(pr.head.sha)
+                check_runs = list(commit.get_check_runs())
+                combined = commit.get_combined_status()
+                combined_state = str(getattr(combined, "state", "")).lower()
+                combined_total = int(
+                    getattr(combined, "total_count", len(getattr(combined, "statuses", []) or []))
                 )
 
-            commit = repo.get_commit(pr.head.sha)
-            check_runs = list(commit.get_check_runs())
-            combined = commit.get_combined_status()
-            combined_state = str(getattr(combined, "state", "")).lower()
-            combined_total = int(getattr(combined, "total_count", len(getattr(combined, "statuses", []) or [])))
+                pending_reason: str | None = None
+                for run in check_runs:
+                    if str(run.status).lower() != "completed":
+                        pending_reason = f"Check run '{run.name}' is still {run.status}."
+                        break
+                if pending_reason is None and combined_state == "pending" and combined_total > 0:
+                    pending_reason = "Commit status checks are still pending."
 
-            for run in check_runs:
-                if str(run.status).lower() != "completed":
+                if pending_reason is not None:
+                    remaining = deadline - clock()
+                    if remaining > 0:
+                        sleeper(min(poll_interval_seconds, remaining))
+                        continue
                     return AutoMergeResult(
                         pr_number=pr_number,
                         merged=False,
                         status="pending_ci",
-                        reason=f"Check run '{run.name}' is still {run.status}.",
+                        reason=pending_reason,
                     )
 
-            if combined_state == "pending" and combined_total > 0:
-                return AutoMergeResult(
-                    pr_number=pr_number,
-                    merged=False,
-                    status="pending_ci",
-                    reason="Commit status checks are still pending.",
-                )
+                for run in check_runs:
+                    conclusion = str(getattr(run, "conclusion", "")).lower()
+                    if conclusion not in _PASSING_CHECK_CONCLUSIONS:
+                        return AutoMergeResult(
+                            pr_number=pr_number,
+                            merged=False,
+                            status="failed_ci",
+                            reason=f"Check run '{run.name}' concluded with '{conclusion}'.",
+                        )
 
-            for run in check_runs:
-                conclusion = str(getattr(run, "conclusion", "")).lower()
-                if conclusion not in _PASSING_CHECK_CONCLUSIONS:
+                if combined_state in _FAILING_COMBINED_STATES:
                     return AutoMergeResult(
                         pr_number=pr_number,
                         merged=False,
                         status="failed_ci",
-                        reason=f"Check run '{run.name}' concluded with '{conclusion}'.",
+                        reason=f"Combined commit status is '{combined_state}'.",
                     )
 
-            if combined_state in _FAILING_COMBINED_STATES:
+                has_passing_check_run = bool(check_runs)
+                has_passing_combined = combined_state == "success" and combined_total > 0
+                if not (has_passing_check_run or has_passing_combined):
+                    return AutoMergeResult(
+                        pr_number=pr_number,
+                        merged=False,
+                        status="blocked",
+                        reason="No CI checks configured; refusing blind auto-merge",
+                    )
+
+                merge_status = pr.merge(merge_method="squash")
+                merged = bool(getattr(merge_status, "merged", True))
+                if not merged:
+                    return AutoMergeResult(
+                        pr_number=pr_number,
+                        merged=False,
+                        status="blocked",
+                        reason=str(getattr(merge_status, "message", "GitHub rejected merge.")),
+                    )
+
+                _LOGGER.info(
+                    "github_pr_auto_merged",
+                    extra={"repo": repo_full_name, "pr_number": pr_number},
+                )
                 return AutoMergeResult(
                     pr_number=pr_number,
-                    merged=False,
-                    status="failed_ci",
-                    reason=f"Combined commit status is '{combined_state}'.",
+                    merged=True,
+                    status="merged",
+                    reason="All CI checks passed; squash-merged.",
                 )
-
-            has_passing_check_run = bool(check_runs)
-            has_passing_combined = combined_state == "success" and combined_total > 0
-            if not (has_passing_check_run or has_passing_combined):
-                return AutoMergeResult(
-                    pr_number=pr_number,
-                    merged=False,
-                    status="blocked",
-                    reason="No CI checks configured; refusing blind auto-merge",
-                )
-
-            merge_status = pr.merge(merge_method="squash")
-            merged = bool(getattr(merge_status, "merged", True))
-            if not merged:
-                return AutoMergeResult(
-                    pr_number=pr_number,
-                    merged=False,
-                    status="blocked",
-                    reason=str(getattr(merge_status, "message", "GitHub rejected merge.")),
-                )
-
-            _LOGGER.info(
-                "github_pr_auto_merged",
-                extra={"repo": repo_full_name, "pr_number": pr_number},
-            )
-            return AutoMergeResult(
-                pr_number=pr_number,
-                merged=True,
-                status="merged",
-                reason="All CI checks passed; squash-merged.",
-            )
         except GithubException as exc:
             raise GitHubToolError(
                 f"Failed to auto-merge PR #{pr_number} for '{repo_full_name}': {exc}"

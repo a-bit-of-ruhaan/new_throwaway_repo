@@ -53,3 +53,5 @@ class AgentState(TypedDict, total=False):
     budget_reservation: dict[str, Any]
     started_at_utc: str
     finished_at_utc: str
+    osv_status: str
+    osv_detail: str
