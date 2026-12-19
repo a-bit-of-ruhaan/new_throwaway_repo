@@ -110,8 +110,8 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the local control plane FastAPI application."""
     cp_store = store or ControlPlaneStore()
-    run_mgr = RunManager(cp_store)
     probe_docker = docker_probe or _probe_docker_default
+    run_mgr = RunManager(cp_store, docker_probe=probe_docker)
 
     initial_settings = cp_store.get_settings()
     prod_store = cp_store.get_production_store(initial_settings)

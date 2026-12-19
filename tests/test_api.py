@@ -132,6 +132,8 @@ def test_docker_offline_fails_closed_for_live_runs_but_allows_diagnostics(
     """Offline Docker blocks sandboxed runs while still serving health, status, locks, and config."""
     for var in ("OPTED_IN_REPOS", "GITHUB_TOKEN", "GEMINI_API_KEY", "CONTROL_PLANE_TOKEN"):
         monkeypatch.delenv(var, raising=False)
+    # Ensure RunManager honors injected docker_probe even on CI hosts where Docker is online
+    monkeypatch.setattr("src.api.run_manager.DockerSandboxRunner.health_check", lambda _self: True)
 
     client = _make_test_client(
         tmp_path,
