@@ -312,6 +312,23 @@ def test_daily_scheduler_loop_duplicate_day_protection(tmp_path: Path) -> None:
     # Duplicate tick in the same minute/day is suppressed
     assert asyncio.run(loop.tick_once(match_time)) is False
 
+    # Catch-up triggers when starting after scheduled UTC minute on a fresh day
+    store_catchup = ProductionStateStore(db_path=tmp_path / "sched_catchup.db")
+    orch_catchup = ProductionBatchOrchestrator(settings=settings, state_store=store_catchup, reaper=reaper)
+    loop_catchup = DailySchedulerLoop(settings, orch_catchup)
+    now_utc = datetime.now(timezone.utc)
+    late_settings = settings.model_copy(
+        update={
+            "scheduler_utc_hour": max(0, now_utc.hour - 1) if now_utc.hour > 0 else 0,
+            "scheduler_utc_minute": 0,
+        }
+    )
+    loop_catchup.settings = late_settings
+    assert asyncio.run(loop_catchup.tick_once(now_utc)) is True
+    # Restarting on the same UTC day must NOT double-run because batch_runs persisted trigger='scheduler'
+    restarted_loop = DailySchedulerLoop(late_settings, orch_catchup)
+    assert asyncio.run(restarted_loop.tick_once(now_utc)) is False
+
 
 def test_production_api_endpoints_and_cli_modes(
     tmp_path: Path,
@@ -367,6 +384,16 @@ def test_production_api_endpoints_and_cli_modes(
         trig = client.post("/api/runs/trigger", json={"dry_run": True, "resume": True})
         assert trig.status_code == 200
         assert trig.json()["accepted"] is True
+
+        # Updating scheduler config via PATCH /api/config must live-sync the running scheduler
+        patched = client.patch("/api/config", json={"updates": {"SCHEDULER_UTC_HOUR": 9, "SCHEDULER_ENABLED": True}})
+        assert patched.status_code == 200
+        assert app.state.scheduler.settings.scheduler_utc_hour == 9
+        assert app.state.scheduler.settings.scheduler_enabled is True
+        assert app.state.scheduler._task is not None
+        disabled = client.patch("/api/config", json={"updates": {"SCHEDULER_ENABLED": False}})
+        assert disabled.status_code == 200
+        assert app.state.scheduler._task is None
 
     # Verify configure_logging("DEBUG") dynamically updates logger level (--verbose)
     configure_logging("DEBUG")

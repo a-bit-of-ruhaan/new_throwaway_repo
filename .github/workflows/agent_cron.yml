@@ -2,7 +2,8 @@ name: Autonomous Repo Maintainer
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    # 12:00 PM IST (06:30 UTC) daily — runs on GitHub Actions cloud runners
+    - cron: "30 6 * * *"
   workflow_dispatch:
     inputs:
       repo:
@@ -71,8 +72,11 @@ jobs:
       - name: Build Python sandbox image
         run: docker build -t repo-maintainer-python-sandbox:latest -f docker/Dockerfile.python-sandbox .
 
+      - name: Pull Node sandbox image
+        run: docker pull node:22-slim
+
       - name: Restore SQLite daily budget & lock state
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: data/agent_state.db
           key: agent-state-${{ github.run_id }}
@@ -82,10 +86,14 @@ jobs:
       - name: Validate required configuration
         env:
           HAS_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GEMINI_API_KEY_BACKUP_1 }}
+          HAS_AGENT_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
           OPTED_IN_REPOS: ${{ vars.OPTED_IN_REPOS }}
         run: |
           test -n "$HAS_GEMINI_KEY" || { echo "::error::GEMINI_API_KEY (or backup) is not configured"; exit 1; }
           test -n "$OPTED_IN_REPOS" || { echo "::error::OPTED_IN_REPOS is not configured"; exit 1; }
+          if [ -z "$HAS_AGENT_TOKEN" ]; then
+            echo "::warning::AGENT_GITHUB_TOKEN is not set; falling back to github.token (only accesses this repository, not other OPTED_IN_REPOS)."
+          fi
 
       - name: Run Autonomous Repo Maintainer
         env:
@@ -102,7 +110,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           SANDBOX_PYTHON_IMAGE: repo-maintainer-python-sandbox:latest
           MAX_PRS_PER_DAY: ${{ vars.MAX_PRS_PER_DAY || '3' }}
-          MAX_TOKENS_PER_DAY: ${{ vars.MAX_TOKENS_PER_DAY || '150000' }}
+          MAX_TOKENS_PER_DAY: ${{ vars.MAX_TOKENS_PER_DAY || '500000' }}
           MAX_PRS_PER_REPO_PER_DAY: ${{ vars.MAX_PRS_PER_REPO_PER_DAY || '2' }}
           MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY: ${{ vars.MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY || '3' }}
           MAX_TASKS_EVALUATED_PER_REPO: ${{ vars.MAX_TASKS_EVALUATED_PER_REPO || '10' }}
@@ -147,3 +155,10 @@ jobs:
             args+=(--inspect-only)
           fi
           python -m src.main "${args[@]}"
+
+      - name: Save SQLite daily budget & lock state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/agent_state.db
+          key: agent-state-${{ github.run_id }}

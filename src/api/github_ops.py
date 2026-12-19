@@ -281,6 +281,12 @@ def sync_github_actions_variables(
         "GEMINI_MODEL": settings.gemini_model,
         "MAX_PRS_PER_DAY": str(settings.max_prs_per_run),
         "MAX_TOKENS_PER_DAY": str(settings.max_tokens_per_run),
+        "MAX_PRS_PER_REPO_PER_DAY": str(settings.max_prs_per_repo_per_day),
+        "MAX_TASKS_IMPLEMENTED_PER_REPO_PER_DAY": str(
+            settings.max_tasks_implemented_per_repo_per_day
+        ),
+        "MAX_TASKS_EVALUATED_PER_REPO": str(settings.max_tasks_evaluated_per_repo),
+        "MAX_REPOS_PER_DAY": str(settings.max_repos_per_day),
         "ALLOW_REPO_CREATION": "true" if settings.allow_repo_creation else "false",
         "ENABLE_OSV_CHECK": "true" if settings.enable_osv_check else "false",
         "SCHEDULED_DRY_RUN": "true" if scheduled_dry_run else "false",

@@ -291,6 +291,7 @@ class DiscordNotifier:
             "failed_verification": (0xE74C3C, f"Scaffold Failed Verification: {result.idea_repo_name}"),
             "budget_exceeded": (0xE74C3C, f"Scaffold Budget Exceeded: {result.idea_repo_name}"),
             "disabled": (0x95A5A6, f"Scaffold Disabled: {result.idea_repo_name}"),
+            "error": (0xE74C3C, f"Scaffold Error: {result.idea_repo_name}"),
         }
         color, title = status_styles.get(
             result.status,

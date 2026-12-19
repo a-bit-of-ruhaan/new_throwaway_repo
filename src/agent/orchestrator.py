@@ -202,6 +202,7 @@ class ProductionBatchOrchestrator:
         no_notify: bool = False,
         max_global_runtime_override: int | None = None,
         report_path: Path | None = None,
+        trigger: str = "manual",
     ) -> BatchSummary:
         """Execute a crash-proof maintenance batch across opted-in repositories."""
         if not self._active_lock.acquire(blocking=False):
@@ -231,6 +232,7 @@ class ProductionBatchOrchestrator:
                 "dry_run": dry_run,
                 "inspect_only": inspect_only,
                 "resume": resume,
+                "trigger": trigger,
             },
         )
 
@@ -562,20 +564,32 @@ class DailySchedulerLoop:
             self._task = None
 
     def should_trigger_now(self, now: datetime) -> bool:
-        """Return True if `now` (UTC) matches configured minute and hasn't run today."""
-        today = now.strftime("%Y-%m-%d")
-        return (
-            now.hour == self.settings.scheduler_utc_hour
-            and now.minute == self.settings.scheduler_utc_minute
-            and self._last_run_day != today
-        )
+        """Return True if `now` (UTC) is at/after the configured daily time and hasn't run today."""
+        utc_now = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+        today = utc_now.strftime("%Y-%m-%d")
+        if self._last_run_day == today:
+            return False
+        if (utc_now.hour, utc_now.minute) < (
+            self.settings.scheduler_utc_hour,
+            self.settings.scheduler_utc_minute,
+        ):
+            return False
+        if self.orchestrator.store.has_scheduled_batch_on_date(today):
+            self._last_run_day = today
+            return False
+        return True
 
     async def tick_once(self, now: datetime | None = None) -> bool:
         """Evaluate one scheduler tick; returns True if a batch was launched."""
         current = now or datetime.now(timezone.utc)
         if not self.should_trigger_now(current):
             return False
-        today = current.strftime("%Y-%m-%d")
+        utc_now = (
+            current.astimezone(timezone.utc)
+            if current.tzinfo
+            else current.replace(tzinfo=timezone.utc)
+        )
+        today = utc_now.strftime("%Y-%m-%d")
         self._last_run_day = today
         report_file = self.settings.reports_dir / f"daily-{today}.json"
         _LOGGER.info("scheduler_triggering_daily_batch", extra={"date": today})
@@ -585,6 +599,7 @@ class DailySchedulerLoop:
                 dry_run=self.settings.scheduled_dry_run,
                 resume=True,
                 report_path=report_file,
+                trigger="scheduler",
             )
             return True
         except Exception as exc:  # noqa: BLE001

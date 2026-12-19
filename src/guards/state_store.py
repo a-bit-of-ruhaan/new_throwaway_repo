@@ -539,3 +539,27 @@ class ProductionStateStore:
                 item["metadata"] = {}
             result.append(item)
         return result
+
+    def has_scheduled_batch_on_date(self, usage_date: str | None = None) -> bool:
+        """Return True if a scheduler-triggered batch was already recorded for `usage_date`."""
+        day = usage_date or utc_today()
+        with self._tx() as conn:
+            rows = conn.execute(
+                self._p(
+                    """
+                    SELECT metadata_json
+                    FROM batch_runs
+                    WHERE usage_date = ?
+                    """
+                ),
+                (day,),
+            ).fetchall()
+        for row in rows:
+            raw = row["metadata_json"]
+            try:
+                meta = json.loads(raw or "{}")
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(meta, dict) and meta.get("trigger") == "scheduler":
+                return True
+        return False

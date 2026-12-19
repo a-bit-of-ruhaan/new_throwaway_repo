@@ -306,8 +306,13 @@ def scaffold_idea_repo(
             reason=str(exc),
         )
     except GitHubToolError as exc:
+        err_text = str(exc)
+        is_disabled = (
+            not deps.settings.allow_repo_creation
+            or "disabled" in err_text.lower()
+        )
         return ScaffoldResult(
             idea_repo_name=idea.repo_name,
-            status="disabled",
-            reason=str(exc),
+            status="disabled" if is_disabled else "error",
+            reason=err_text,
         )

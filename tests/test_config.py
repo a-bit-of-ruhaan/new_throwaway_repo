@@ -109,6 +109,11 @@ def test_opted_in_repos_and_workflow_env_parity(monkeypatch: pytest.MonkeyPatch)
         if line.strip() and not line.strip().startswith("#") and "=" in line
     }
     cron_doc = yaml.safe_load((_ROOT / ".github" / "workflows" / "agent_cron.yml").read_text(encoding="utf-8"))
-    cron_env = cron_doc["jobs"]["maintain"]["steps"][-1]["env"]
+    run_step = next(
+        s
+        for s in cron_doc["jobs"]["maintain"]["steps"]
+        if s.get("name") == "Run Autonomous Repo Maintainer"
+    )
+    cron_env = run_step["env"]
     cron_config_keys = {k for k in cron_env if not k.startswith("INPUT_")}
     assert cron_config_keys <= env_example_keys

@@ -118,3 +118,28 @@ def test_check_osv_vulnerabilities_detects_cve_and_degrades_on_network_error() -
 
     offline_client = httpx.Client(transport=httpx.MockTransport(_fail_handler))
     assert check_osv_vulnerabilities(deps, http_client=offline_client) == []
+
+
+def test_scan_repo_dependencies_monorepo_depth_one(tmp_path: Path) -> None:
+    """Scan immediate subdirectories when no root dependency manifests exist."""
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "backend" / "package.json").write_text(
+        '{"dependencies": {"express": "4.21.2"}}',
+        encoding="utf-8",
+    )
+    (tmp_path / "frontend" / "package.json").write_text(
+        '{"dependencies": {"next": "^15.1.0"}}',
+        encoding="utf-8",
+    )
+    (tmp_path / ".ignored").mkdir()
+    (tmp_path / ".ignored" / "package.json").write_text(
+        '{"dependencies": {"secret-pkg": "1.0.0"}}',
+        encoding="utf-8",
+    )
+
+    found = scan_repo_dependencies(tmp_path)
+    assert [(d.name, d.version, d.source_file) for d in found] == [
+        ("express", "4.21.2", "backend/package.json"),
+        ("next", "15.1.0", "frontend/package.json"),
+    ]

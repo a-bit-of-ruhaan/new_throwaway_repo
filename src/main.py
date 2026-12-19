@@ -280,7 +280,7 @@ def _run_scaffold_ideas(
         )
         if not no_notify:
             notifier.notify_scaffold_result(res)
-        if res.status == "blocked_secret":
+        if res.status in {"blocked_secret", "error"}:
             exit_code = 1
     return exit_code
 

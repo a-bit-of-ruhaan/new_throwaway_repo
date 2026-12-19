@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import date
@@ -538,6 +539,8 @@ def create_app(
                     detail=docker_err or "Docker daemon is offline (fail-closed).",
                 )
 
+        report_file = cfg.reports_dir / f"manual-{utc_today()}-{uuid.uuid4().hex[:6]}.json"
+
         async def _bg() -> None:
             await asyncio.to_thread(
                 orch.run_daily_batch,
@@ -548,7 +551,7 @@ def create_app(
                 resume=body.resume,
                 no_notify=body.no_notify,
                 max_global_runtime_override=body.max_runtime_seconds,
-                report_path=cfg.reports_dir / f"manual-{utc_today()}.json",
+                report_path=report_file,
             )
 
         asyncio.create_task(_bg(), name="manual-batch-trigger")
@@ -621,7 +624,7 @@ def create_app(
         )
 
     @app.patch("/api/config", response_model=ConfigResponse, dependencies=[Depends(_require_control_token)])
-    def patch_config(req: PatchConfigRequest) -> ConfigResponse:
+    async def patch_config(req: PatchConfigRequest) -> ConfigResponse:
         try:
             updated = cp_store.update_config(
                 req.updates,
@@ -631,6 +634,12 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except (ValueError, ValidationError) as exc:
             raise HTTPException(status_code=422, detail=redact_secrets(str(exc))) from exc
+
+        _sync_orchestrator()
+        if updated.scheduler_enabled:
+            scheduler.start()
+        else:
+            await scheduler.stop()
 
         _LOGGER.info("config_updated", extra={"keys": sorted(req.updates.keys())})
         return ConfigResponse(

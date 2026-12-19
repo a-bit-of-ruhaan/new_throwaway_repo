@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+import json
 from pathlib import Path
 from typing import Any
 
@@ -153,12 +154,16 @@ def create_agent_nodes(
                 if profile.ecosystem == "python":
                     commands = [["python", "-m", "compileall", "-q", "."]]
                 elif profile.ecosystem == "node":
+                    pkg_targets = [
+                        f for f in profile.detected_files if f.endswith("package.json")
+                    ] or ["package.json"]
                     commands = [
                         [
                             "node",
                             "-e",
-                            "JSON.parse(require('fs').readFileSync('package.json', 'utf8'))",
+                            f"JSON.parse(require('fs').readFileSync({json.dumps(pkg)}, 'utf8'))",
                         ]
+                        for pkg in pkg_targets
                     ]
 
             dep_specs = scan_repo_dependencies(repo_path)

@@ -303,3 +303,48 @@ def test_scaffold_idea_repo_dry_run_disabled_secret_block_and_happy_path(
     ideas_issue.add_to_labels.assert_called_once_with("scaffolded")
     ideas_issue.create_comment.assert_called_once()
     assert budget_ok.repos_created == 1
+
+
+def test_scaffold_github_tool_error_returns_error_not_disabled(tmp_path: Path) -> None:
+    """When allow_repo_creation=True, a GitHub/git failure must report status='error', not 'disabled'."""
+    from src.github_tools.models import GitHubToolError
+
+    idea = IdeaSpec(
+        source_type="ideas_md",
+        source_id="1",
+        repo_name="fail-cli",
+        description="CLI that fails push",
+        stack="python-cli",
+        requirements="",
+    )
+    settings = Settings(
+        _env_file=None,
+        github_opted_in_repos=["acme/demo"],
+        ideas_repo="acme/ideas",
+        allow_repo_creation=True,
+        workspace_dir=tmp_path / "ws",
+    )
+    sandbox_runner = MagicMock()
+    sandbox_runner.run_verification_suite.return_value = [
+        SandboxResult(
+            command=["pytest", "-q"],
+            image="python:3.12-slim",
+            exit_code=0,
+            stdout="ok\n",
+            stderr="",
+            duration_seconds=0.1,
+        )
+    ]
+    gh_client = MagicMock()
+    gh_client.create_repository.side_effect = GitHubToolError("push rejected: 403")
+    deps = AgentDependencies(
+        settings=settings,
+        budget_guard=BudgetGuard(max_prs=3, max_tokens=100_000, max_repos=1),
+        sandbox_runner=sandbox_runner,
+        git_ops=MagicMock(),
+        github_client=gh_client,
+        llm_client=MagicMock(),
+    )
+    res = scaffold_idea_repo(idea, deps, "acme/ideas", dry_run=False)
+    assert res.status == "error"
+    assert "403" in res.reason
