@@ -485,7 +485,7 @@ def test_github_account_repo_discovery_and_workflow_schedule_update(
 
     wf_get = client.get("/api/workflow")
     assert wf_get.status_code == 200
-    assert wf_get.json()["cron"] == "0 3 * * *"
+    assert wf_get.json()["cron"] == "30 6 * * *"
 
     wf_patch = client.patch(
         "/api/workflow",
