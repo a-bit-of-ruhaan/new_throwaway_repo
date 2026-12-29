@@ -11,7 +11,7 @@ All application code lives under `src/` with strict separation of concerns:
 - **`src/guards/`**: Branch protection, `secret_scanner`, fail-closed `push_gate`, and SQLite-backed daily `BudgetGuard`.
 - **`src/sandbox/`**: Stack/command detector and hardened, network-disabled Docker container runner.
 - **`src/github_tools/`**: Allowlist & tiered autonomy policy, GitPython workspace manager, and PyGithub REST client.
-- **`src/agent/`**: Dependency/OSV security scanner, repo inspector, safe file editor, Gemini 4 structured output adapter, and LangGraph state/nodes/graph.
+- **`src/agent/`**: Dependency/OSV security scanner, repo inspector, safe file editor, Gemini 4 structured output adapter, LangGraph state/nodes/graph, and Gemini API failover/retry logic.
 - **`src/scaffolder/`**: Ideas parser, blueprint generator, and reusable module extraction detector.
 - **`src/notifications/`**: Discord webhook embed client and Markdown/JSON run reporting.
 - **`src/api/`**: Control Plane FastAPI backend, managing SSE streams, run state, and repository locks.
