@@ -2,7 +2,7 @@
 AUTONOMOUS GITHUB REPO MAINTAINER (v0.2.0)
 COMPLETE PROJECT, BACKEND, WORKFLOW, AND CONTROL PLANE SUMMARY
 ================================================================================
-Generated: 2026-12-19
+Generated: 2026-12-29
 Branch: main
 Package: autonomous-github-repo-maintainer (pyproject.toml version: 0.2.0)
 Python Requirement: >= 3.11 (tested locally on Python 3.15.3 via .venv)
@@ -21,10 +21,10 @@ LangGraph, PyGithub, GitPython, Pydantic v2, Docker, FastAPI, and React.
 
 Its job is to safely maintain ONLY GitHub repositories you explicitly allowlist
 in `OPTED_IN_REPOS`:
-  1. Inspect an opted-in repository (metadata, <=10 commits, open `ai-ready`
+  1. Inspect an opted-in repository (metadata, <=10 commits, open `ai-ready` 
      issues, Python/Node stack detection, dependency parsing + OSV advisory
      check, and a bounded prompt context snapshot).
-  2. Ask Gemini (`langchain-google-genai` 4.x) for a structured `MaintenancePlan`
+  2. Ask Gemini (`langchain-google-genai` 4.x) for a structured `MaintenancePlan` 
      (or stop cleanly with `no_action` if nothing worthwhile is needed).
   3. Create an isolated feature branch named `ai/<task>-YYYY-MM-DD` (never
      touching protected branches like `main` or `master`).
@@ -58,6 +58,7 @@ Core Application (`src/`):
                                  and `LogRingBufferHandler` / `get_recent_logs()`
   src/main.py                    CLI entry point (`python -m src.main`) and
                                  `build_dependencies` / `build_notifier` helpers
+  src/production_backend.py      Production entry point (API + UI + scheduler)
 
 LangGraph Agent (`src/agent/`):
   src/agent/__init__.py          Exports graph runners, schemas, state, scheduler
@@ -71,6 +72,7 @@ LangGraph Agent (`src/agent/`):
                                  `check_osv_with_status()` & `check_osv_vulnerabilities()`
   src/agent/llm.py               `GeminiLLMClient` with structured output &
                                  5-key primary+backup automatic failover
+  src/agent/resilience.py        Exponential backoff and Gemini error handling
   src/agent/file_ops.py          `apply_file_edits()` & `reset_working_tree()`,
                                  blocking `.git/`, `.github/workflows/`, `.env*`,
                                  `.pem`/`.key`, `id_rsa`/`id_ed25519`, `..`, abs paths
@@ -93,4 +95,43 @@ Control Plane Backend (`src/api/`):
                                  SQLite `repository_locks`, read-only git snapshot
   src/api/run_manager.py         Single-flight (`MAX_CONCURRENT_REPOSITORIES=1`)
                                  background runner, SSE stream, cancel support
-  src/api/github_ops.py          GitHub REST /user & /repos operations
+  src/api/github_ops.py          GitHub REST / GraphQL PR and workflow status
+  src/api/workflow_ops.py        Syncs and triggers GitHub Actions workflows
+
+Safety & GitHub Tools (`src/guards/` & `src/github_tools/`):
+  src/guards/__init__.py
+  src/guards/branch_guard.py      Blocks pushes to main/master/prod branches
+  src/guards/secret_scanner.py    Regex-based detector for tokens and keys
+  src/guards/push_gate.py         Fail-closed logic (Docker exit 0 + no secrets)
+  src/guards/budget_guard.py      Daily PR/token/task quotas via SQLite/Postgres
+  src/guards/repository_lock.py   Distributed/Local locks for repo workspaces
+  src/github_tools/__init__.py
+  src/github_tools/client.py      PyGithub wrapper with rate-limit awareness
+  src/github_tools/git_ops.py     GitPython workspace/branching manager
+  src/github_tools/policy.py      Tiered autonomy and repository allowlist
+
+Docker Sandbox & Runtime (`src/sandbox/`):
+  src/sandbox/__init__.py
+  src/sandbox/detector.py         Python/Node.js stack and test command detection
+  src/sandbox/runner.py           Hardened Docker execution with no-network
+  src/sandbox/reaper.py           Cleans up orphaned sandbox containers
+
+Scaffolding & Ideas (`src/scaffolder/`):
+  src/scaffolder/__init__.py
+  src/scaffolder/extractor.py     Detects reusable logic for module extraction
+  src/scaffolder/ideas.py         Parses ideas repository for approved blueprints
+
+Notifications & Reporting (`src/notifications/`):
+  src/notifications/__init__.py
+  src/notifications/discord.py    Discord webhook embed delivery
+  src/notifications/reporting.py  Markdown/JSON run report generators
+
+Frontend / Control Plane UI:
+  frontend/src/                   React + Tailwind + Lucide UI source
+  frontend/vite.config.js         Vite bundler configuration
+
+Infrastructure & Config:
+  docker/Dockerfile.app           Production backend + UI container
+  docker-compose.yml              PostgreSQL + Maintainer service definition
+  pyproject.toml                  Project metadata and dependencies
+  .env.example                    Template for environment configuration
