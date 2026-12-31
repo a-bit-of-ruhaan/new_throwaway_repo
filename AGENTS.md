@@ -3,6 +3,9 @@
 ## Project Goal
 Build a production-grade, stateful AI agent that inspects opted-in GitHub repositories, makes safe improvements inside a network-disabled Docker sandbox, pushes exclusively to `ai/<task>-YYYY-MM-DD` feature branches, opens pull requests under tiered autonomy, scaffolds approved ideas, proposes module extractions, and delivers Discord webhook notifications.
 
+> [!IMPORTANT]
+> **Entry Point Warning**: The `main.py` file in the project root is an unrelated standalone script. **Always use `python -m src.main` for the CLI and `python -m src.api` for the local control plane backend.**
+
 ## Modular Architecture (`src/`)
 All application code lives under `src/` with strict separation of concerns:
 - `src/config.py` — Central Pydantic v2 `Settings` runtime configuration (env + `.env`).
@@ -10,9 +13,11 @@ All application code lives under `src/` with strict separation of concerns:
 - `src/guards/` — Branch protection, `secret_scanner`, fail-closed `push_gate`, and SQLite-backed daily `BudgetGuard`.
 - `src/sandbox/` — Stack/command detector and hardened, network-disabled Docker container runner.
 - `src/github_tools/` — Allowlist & tiered autonomy policy, GitPython workspace manager, and PyGithub REST client.
-- `src/agent/` — Dependency/OSV security scanner, repo inspector, safe file editor, Gemini 4 structured output adapter, and LangGraph state/nodes/graph.
+- `src/agent/` — Dependency/OSV security scanner, repo inspector, safe file editor, Gemini 4 structured output adapter, LangGraph state/nodes/graph, and resilience/retry logic.
 - `src/scaffolder/` — Ideas parser, blueprint generator, and reusable module extraction detector.
 - `src/notifications/` — Discord webhook embed client and Markdown/JSON run reporting.
+- `src/api/` — Control Plane FastAPI backend, managing SSE streams, run state, and repository locks.
+- `src/production_backend.py` — Production entry point serving the API, static UI, and async scheduler.
 
 ## Hard Constraints
 1. **No Protected-Branch Pushes**: Automated git pushes to `main`, `master`, `production`, `prod`, `develop`, `release/*`, and `hotfix/*` are strictly blocked. All changes must go through feature branches formatted as `ai/<task>-YYYY-MM-DD`.
