@@ -2,7 +2,7 @@
 AUTONOMOUS GITHUB REPO MAINTAINER (v0.2.0)
 COMPLETE PROJECT, BACKEND, WORKFLOW, AND CONTROL PLANE SUMMARY
 ================================================================================
-Generated: 2026-12-29
+Generated: 2026-12-31
 Branch: main
 Package: autonomous-github-repo-maintainer (pyproject.toml version: 0.2.0)
 Python Requirement: >= 3.11 (tested locally on Python 3.15.3 via .venv)
@@ -80,6 +80,7 @@ LangGraph Agent (`src/agent/`):
   src/agent/nodes.py             `AgentDependencies` & `create_agent_nodes()`
   src/agent/graph.py             `build_maintainer_graph()`, `run_repo_maintenance()`,
                                  and `stream_repo_maintenance()`
+  src/agent/orchestrator.py      Batch run orchestration and concurrent tasks
 
 Control Plane Backend (`src/api/`):
   src/api/__init__.py            Exports `app` and `create_app`
@@ -93,45 +94,104 @@ Control Plane Backend (`src/api/`):
                                  over stale `os.environ`), `data/runs/`,
                                  `data/reports/`, `data/readiness.json`,
                                  SQLite `repository_locks`, read-only git snapshot
-  src/api/run_manager.py         Single-flight (`MAX_CONCURRENT_REPOSITORIES=1`)
-                                 background runner, SSE stream, cancel support
-  src/api/github_ops.py          GitHub REST / GraphQL PR and workflow status
-  src/api/workflow_ops.py        Syncs and triggers GitHub Actions workflows
+  src/api/run_manager.py         Single-flight manager for maintenance runs
+  src/api/github_ops.py          GitHub-specific API endpoints and operations
+  src/api/workflow_ops.py        GitHub Actions workflow synchronization
 
-Safety & GitHub Tools (`src/guards/` & `src/github_tools/`):
-  src/guards/__init__.py
-  src/guards/branch_guard.py      Blocks pushes to main/master/prod branches
-  src/guards/secret_scanner.py    Regex-based detector for tokens and keys
-  src/guards/push_gate.py         Fail-closed logic (Docker exit 0 + no secrets)
-  src/guards/budget_guard.py      Daily PR/token/task quotas via SQLite/Postgres
-  src/guards/repository_lock.py   Distributed/Local locks for repo workspaces
-  src/github_tools/__init__.py
-  src/github_tools/client.py      PyGithub wrapper with rate-limit awareness
-  src/github_tools/git_ops.py     GitPython workspace/branching manager
-  src/github_tools/policy.py      Tiered autonomy and repository allowlist
+GitHub Tools (`src/github_tools/`):
+  src/github_tools/client.py     PyGithub client initialization and wrapper
+  src/github_tools/git_ops.py    GitPython workspace and branch management
+  src/github_tools/models.py     GitHub-related Pydantic models
+  src/github_tools/policy.py     Allowlist and autonomy tier enforcement
+  src/github_tools/preflight.py  Repository readiness and access checks
 
-Docker Sandbox & Runtime (`src/sandbox/`):
-  src/sandbox/__init__.py
-  src/sandbox/detector.py         Python/Node.js stack and test command detection
-  src/sandbox/runner.py           Hardened Docker execution with no-network
-  src/sandbox/reaper.py           Cleans up orphaned sandbox containers
+Safety Guards (`src/guards/`):
+  src/guards/branch_guard.py     Protects main/master and other default branches
+  src/guards/budget.py           Pydantic model for budget definitions
+  src/guards/budget_guard.py     Daily PR and token budget enforcement
+  src/guards/push_gate.py        Combined sandbox + secret scanner validation
+  src/guards/repository_lock.py  Atomic SQLite-backed repository locking
+  src/guards/secret_scanner.py   Regex-based secret and credential detector
+  src/guards/state_store.py      Budget and lock persistence layer
 
-Scaffolding & Ideas (`src/scaffolder/`):
-  src/scaffolder/__init__.py
-  src/scaffolder/extractor.py     Detects reusable logic for module extraction
-  src/scaffolder/ideas.py         Parses ideas repository for approved blueprints
+Docker Sandbox (`src/sandbox/`):
+  src/sandbox/detector.py        Stack and test-command auto-detection
+  src/sandbox/models.py          Sandbox execution result models
+  src/sandbox/reaper.py          Cleanup of orphaned managed containers
+  src/sandbox/runner.py          Hardened, network-disabled Docker execution
+
+Ideas & Scaffolding (`src/scaffolder/`):
+  src/scaffolder/extractor.py    Reusable module extraction detection
+  src/scaffolder/ideas.py        Ideas parsing and issue labeling logic
+  src/scaffolder/models.py       Scaffolding blueprint and idea models
+  src/scaffolder/templates.py    Code generation templates for new modules
 
 Notifications & Reporting (`src/notifications/`):
-  src/notifications/__init__.py
-  src/notifications/discord.py    Discord webhook embed delivery
-  src/notifications/reporting.py  Markdown/JSON run report generators
-
-Frontend / Control Plane UI:
-  frontend/src/                   React + Tailwind + Lucide UI source
-  frontend/vite.config.js         Vite bundler configuration
+  src/notifications/discord.py   Discord webhook client with embed support
+  src/notifications/reporting.py Markdown and JSON run report generation
 
 Infrastructure & Config:
-  docker/Dockerfile.app           Production backend + UI container
-  docker-compose.yml              PostgreSQL + Maintainer service definition
-  pyproject.toml                  Project metadata and dependencies
-  .env.example                    Template for environment configuration
+  .agents/rules/python-quality.md
+  .env.example
+  .github/workflows/agent_cron.yml
+  .github/workflows/ci.yml
+  .gitignore
+  .vscode/settings.json
+  AGENTS.md
+  PROJECT_GUIDE.txt
+  README.md
+  docker/Dockerfile.app
+  docker/Dockerfile.python-sandbox
+  docker-compose.yml
+  pyproject.toml
+  requirements-ui.txt
+  requirements.txt
+  main.py                        Unrelated standalone root script
+
+Documentation (`docs/`):
+  docs/ARCHITECTURE.md
+  docs/CONFIGURATION.md
+  docs/CONTROL_PLANE_API.md
+  docs/DAILY_AUTOMATION.md
+  docs/OPERATIONS.md
+  docs/PROJECT_AUDIT.md
+  docs/PROJECT_REPORT.md
+  docs/SECURITY.md
+  docs/TROUBLESHOOTING.md
+  docs/UPGRADE_ROADMAP.md
+
+Frontend (`frontend/`):
+  frontend/package.json
+  frontend/package-lock.json
+  frontend/vite.config.js
+  frontend/postcss.config.js
+  frontend/tailwind.config.js
+  frontend/index.html
+  frontend/src/AgentControlPlane.jsx
+  frontend/src/main.jsx
+  frontend/src/index.css
+  frontend/src/api/client.js
+  frontend/src/components/
+  frontend/src/utils/uiHelpers.js
+
+Tests (`tests/`):
+  tests/test_agent_file_ops.py
+  tests/test_agent_graph.py
+  tests/test_agent_inspector.py
+  tests/test_api.py
+  tests/test_config.py
+  tests/test_dependencies.py
+  tests/test_discord_notifier.py
+  tests/test_git_ops.py
+  tests/test_github_client.py
+  tests/test_github_policy.py
+  tests/test_guards.py
+  tests/test_issue_to_code.py
+  tests/test_logging.py
+  tests/test_module_extractor.py
+  tests/test_production_backend.py
+  tests/test_reporting.py
+  tests/test_sandbox_detector.py
+  tests/test_sandbox_runner.py
+  tests/test_scaffolder.py
+  tests/test_scheduler.py
