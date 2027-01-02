@@ -2,7 +2,7 @@
 AUTONOMOUS GITHUB REPO MAINTAINER (v0.2.0)
 COMPLETE PROJECT, BACKEND, WORKFLOW, AND CONTROL PLANE SUMMARY
 ================================================================================
-Generated: 2026-12-31
+Generated: 2027-01-02
 Branch: main
 Package: autonomous-github-repo-maintainer (pyproject.toml version: 0.2.0)
 Python Requirement: >= 3.11 (tested locally on Python 3.15.3 via .venv)
@@ -94,3 +94,41 @@ Control Plane Backend (`src/api/`):
                                  `data/reports/`, `data/readiness.json`,
                                  SQLite `repository_locks`, read-only git snapshot
   src/api/run_manager.py         Single-flight
+  src/api/workflow_ops.py        GitHub Actions workflow sync and triggers
+
+Safety & Guards (`src/guards/`):
+  src/guards/__init__.py
+  src/guards/branch_guard.py     Blocks pushes to protected branches
+  src/guards/push_gate.py        Fail-closed gate (sandbox + secret scanner)
+  src/guards/secret_scanner.py   Deterministic regex-based secret detection
+  src/guards/budget.py           Daily budget and token usage tracking
+  src/guards/budget_guard.py     Daily limit enforcement
+  src/guards/repository_lock.py  Atomic SQLite repository locking
+  src/guards/state_store.py      Durable state backend for guards
+
+GitHub Tools (`src/github_tools/`):
+  src/github_tools/__init__.py
+  src/github_tools/client.py     GitHub REST API client wrapper
+  src/github_tools/git_ops.py    Workspace and branch management
+  src/github_tools/models.py     GitHub metadata and repository schemas
+  src/github_tools/policy.py     Autonomy levels and branch allowlisting
+  src/github_tools/preflight.py  Credential and workspace validation
+
+Hardened Sandbox (`src/sandbox/`):
+  src/sandbox/__init__.py
+  src/sandbox/detector.py        Project stack and command detector
+  src/sandbox/runner.py          Docker execution with network isolation
+  src/sandbox/reaper.py          Stale container cleanup
+  src/sandbox/models.py          Sandbox execution result schemas
+
+Scaffolder & Ideas (`src/scaffolder/`):
+  src/scaffolder/__init__.py
+  src/scaffolder/extractor.py    Reusable module extraction detection
+  src/scaffolder/ideas.py        Ideas repository label parser
+  src/scaffolder/templates.py    Scaffolding blueprints and logic
+  src/scaffolder/models.py       Scaffold and extraction proposal models
+
+Notifications & Reporting (`src/notifications/`):
+  src/notifications/__init__.py
+  src/notifications/discord.py   Discord webhook notification logic
+  src/notifications/reporting.py Markdown and JSON report generation
