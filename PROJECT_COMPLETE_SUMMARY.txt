@@ -2,7 +2,7 @@
 AUTONOMOUS GITHUB REPO MAINTAINER (v0.2.0)
 COMPLETE PROJECT, BACKEND, WORKFLOW, AND CONTROL PLANE SUMMARY
 ================================================================================
-Generated: 2026-12-29
+Generated: 2026-12-31
 Branch: main
 Package: autonomous-github-repo-maintainer (pyproject.toml version: 0.2.0)
 Python Requirement: >= 3.11 (tested locally on Python 3.15.3 via .venv)
@@ -93,45 +93,4 @@ Control Plane Backend (`src/api/`):
                                  over stale `os.environ`), `data/runs/`,
                                  `data/reports/`, `data/readiness.json`,
                                  SQLite `repository_locks`, read-only git snapshot
-  src/api/run_manager.py         Single-flight (`MAX_CONCURRENT_REPOSITORIES=1`)
-                                 background runner, SSE stream, cancel support
-  src/api/github_ops.py          GitHub REST / GraphQL PR and workflow status
-  src/api/workflow_ops.py        Syncs and triggers GitHub Actions workflows
-
-Safety & GitHub Tools (`src/guards/` & `src/github_tools/`):
-  src/guards/__init__.py
-  src/guards/branch_guard.py      Blocks pushes to main/master/prod branches
-  src/guards/secret_scanner.py    Regex-based detector for tokens and keys
-  src/guards/push_gate.py         Fail-closed logic (Docker exit 0 + no secrets)
-  src/guards/budget_guard.py      Daily PR/token/task quotas via SQLite/Postgres
-  src/guards/repository_lock.py   Distributed/Local locks for repo workspaces
-  src/github_tools/__init__.py
-  src/github_tools/client.py      PyGithub wrapper with rate-limit awareness
-  src/github_tools/git_ops.py     GitPython workspace/branching manager
-  src/github_tools/policy.py      Tiered autonomy and repository allowlist
-
-Docker Sandbox & Runtime (`src/sandbox/`):
-  src/sandbox/__init__.py
-  src/sandbox/detector.py         Python/Node.js stack and test command detection
-  src/sandbox/runner.py           Hardened Docker execution with no-network
-  src/sandbox/reaper.py           Cleans up orphaned sandbox containers
-
-Scaffolding & Ideas (`src/scaffolder/`):
-  src/scaffolder/__init__.py
-  src/scaffolder/extractor.py     Detects reusable logic for module extraction
-  src/scaffolder/ideas.py         Parses ideas repository for approved blueprints
-
-Notifications & Reporting (`src/notifications/`):
-  src/notifications/__init__.py
-  src/notifications/discord.py    Discord webhook embed delivery
-  src/notifications/reporting.py  Markdown/JSON run report generators
-
-Frontend / Control Plane UI:
-  frontend/src/                   React + Tailwind + Lucide UI source
-  frontend/vite.config.js         Vite bundler configuration
-
-Infrastructure & Config:
-  docker/Dockerfile.app           Production backend + UI container
-  docker-compose.yml              PostgreSQL + Maintainer service definition
-  pyproject.toml                  Project metadata and dependencies
-  .env.example                    Template for environment configuration
+  src/api/run_manager.py         Single-flight
